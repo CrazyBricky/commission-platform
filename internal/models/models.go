@@ -91,6 +91,9 @@ type User struct {
 	PasswordHash string  `gorm:"type:varchar(255);comment:密码哈希（bcrypt）" json:"-"` // 永远不返回密码
 	Email        *string `gorm:"type:varchar(100);uniqueIndex;comment:邮箱地址" json:"email,omitempty"`
 	Phone        *string `gorm:"type:varchar(20);index;comment:手机号" json:"phone,omitempty"`
+	
+	// 第三方登录
+	QQOpenID *string `gorm:"type:varchar(100);uniqueIndex;comment:QQ登录OpenID" json:"qq_openid,omitempty"`
 
 	// 个人资料
 	Nickname    string `gorm:"type:varchar(50);comment:昵称/显示名称" json:"nickname"`
@@ -115,6 +118,39 @@ type User struct {
 	PortfolioURLs     string       `gorm:"type:text;comment:作品集链接JSON数组" json:"portfolio_urls,omitempty"`
 	ApplicationReason string       `gorm:"type:text;comment:申请理由/自我介绍" json:"application_reason,omitempty"`
 	RejectReason      string       `gorm:"type:varchar(500);comment:拒绝理由（管理员填写）" json:"reject_reason,omitempty"`
+
+	// ==================== SaaS 化画师个人空间字段 ====================
+	// Slug：画师专属 URL 标识（如 alice → /@alice）
+	Slug string `gorm:"type:varchar(50);uniqueIndex:idx_user_slug;comment:画师空间专属URL标识" json:"slug,omitempty"`
+	// PageConfig：画师个人空间的自定义样式配置（JSON）
+	PageConfig PageConfigJSON `gorm:"type:json;serializer:json;comment:画师个人空间页面配置JSON" json:"page_config,omitempty"`
+}
+
+// PageConfigJSON 画师个人空间页面配置
+type PageConfigJSON struct {
+	// 主题配色
+	PrimaryColor   string `json:"primary_color,omitempty"`   // 主题主色
+	BackgroundColor string `json:"background_color,omitempty"` // 背景色
+	TextColor      string `json:"text_color,omitempty"`       // 文字颜色
+	
+	// 背景设置
+	BackgroundImage string `json:"background_image,omitempty"` // 背景图片URL
+	BackgroundStyle string `json:"background_style,omitempty"` // 背景样式：cover/tile
+	
+	// 模块显隐控制
+	ShowGallery    bool `json:"show_gallery,omitempty"`    // 是否展示作品集
+	ShowCommission bool `json:"show_commission,omitempty"` // 是否展示约稿入口
+	ShowPriceTable bool `json:"show_price_table,omitempty"` // 是否展示价目表
+	ShowContact    bool `json:"show_contact,omitempty"`    // 是否展示联系方式
+	
+	// 自定义内容
+	CustomCSS string `json:"custom_css,omitempty"` // 自定义CSS（高级用户）
+	CustomHeader string `json:"custom_header,omitempty"` // 页面顶部自定义HTML
+	CustomFooter string `json:"custom_footer,omitempty"` // 页面底部自定义HTML
+	
+	// 布局设置
+	LayoutType string `json:"layout_type,omitempty"` // 布局类型：default/grid/masonry
+	AvatarStyle string `json:"avatar_style,omitempty"` // 头像样式：circle/square/rounded
 }
 
 // TableName 指定表名

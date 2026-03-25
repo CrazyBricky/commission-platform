@@ -91,6 +91,21 @@ func (h *OrderHandler) GetOrderByOrderNo(c *gin.Context) {
 	response.Success(c, resp)
 }
 
+// GetPublicCommissions 获取公开的委托列表（游客可浏览）
+// GET /api/v1/commissions
+func (h *OrderHandler) GetPublicCommissions(c *gin.Context) {
+	// 调用Service层获取公开的委托列表
+	resp, err := h.orderService.GetPublicCommissions()
+	if err != nil {
+		log.Printf("[GetPublicCommissions] 错误: %v", err)
+		response.InternalError(c, "获取委托列表失败，请稍后重试")
+		return
+	}
+
+	// 返回成功响应
+	response.Success(c, resp)
+}
+
 // UpdateOrderStatus 更新订单状态
 // PATCH /api/v1/orders/:order_no/status
 func (h *OrderHandler) UpdateOrderStatus(c *gin.Context) {

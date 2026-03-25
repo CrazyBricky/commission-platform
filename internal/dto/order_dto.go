@@ -171,3 +171,41 @@ type UpdatePaymentResponse struct {
 	PaidAt        string             `json:"paid_at,omitempty"`
 	IsFullyPaid   bool               `json:"is_fully_paid"`
 }
+
+// ==================== 公开委托列表（游客浏览）====================
+
+// PublicCommissionItem 公开的委托项（脱敏）
+type PublicCommissionItem struct {
+	// 订单号
+	OrderNo string `json:"order_no"`
+
+	// 订单状态
+	Status models.OrderStatus `json:"status"`
+
+	// 状态文本
+	StatusText string `json:"status_text"`
+
+	// 订单类型
+	OrderType string `json:"order_type"`
+
+	// 订单标题
+	Title string `json:"title"`
+
+	// 需求描述（已截断）
+	Description string `json:"description"`
+
+	// 创建时间
+	CreatedAt string `json:"created_at"`
+
+	// 画师信息
+	Artist ArtistInfo `json:"artist,omitempty"`
+}
+
+// PublicCommissionsResponse 公开委托列表响应
+type PublicCommissionsResponse struct {
+	// 委托列表
+	Commissions []PublicCommissionItem `json:"commissions"`
+
+	// 总数
+	Total int `json:"total"`
+}

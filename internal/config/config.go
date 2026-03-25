@@ -55,12 +55,20 @@ type JWTConfig struct {
 	RefreshSecret string // Refresh Token 密钥
 }
 
+// QQConfig QQ互联配置
+type QQConfig struct {
+	AppID       string // QQ应用ID
+	AppKey      string // QQ应用密钥
+	RedirectURI string // QQ登录回调地址
+}
+
 // Config 全局配置
 type Config struct {
 	DB    DBConfig
 	Redis RedisConfig
 	Email EmailConfig
 	JWT   JWTConfig
+	QQ    QQConfig
 	Port  string
 }
 
@@ -94,6 +102,11 @@ func LoadConfig() *Config {
 		JWT: JWTConfig{
 			AccessSecret:  getEnv("JWT_ACCESS_SECRET", ""),
 			RefreshSecret: getEnv("JWT_REFRESH_SECRET", ""),
+		},
+		QQ: QQConfig{
+			AppID:       getEnv("QQ_APP_ID", ""),
+			AppKey:      getEnv("QQ_APP_KEY", ""),
+			RedirectURI: getEnv("QQ_REDIRECT_URI", "http://localhost:8080/api/v1/auth/qq/callback"),
 		},
 		Port: getEnv("SERVER_PORT", "8080"),
 	}

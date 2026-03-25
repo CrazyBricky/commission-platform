@@ -2,6 +2,7 @@ package handler
 
 import (
 	"log"
+	"strings"
 
 	"github.com/crizybrick/commission-platform/internal/dto"
 	"github.com/crizybrick/commission-platform/internal/middleware"
@@ -39,7 +40,20 @@ func (h *AuthHandler) SendEmailCode(c *gin.Context) {
 	resp, err := h.authService.SendEmailCode(&req)
 	if err != nil {
 		log.Printf("[SendEmailCode] 错误: %v", err)
-		response.InternalError(c, "发送验证码失败，请稍后重试")
+		
+		errMsg := err.Error()
+		switch {
+		case strings.Contains(errMsg, "黑名单"):
+			response.Error(c, 403, 403, errMsg)
+		case strings.Contains(errMsg, "Redis"):
+			response.InternalError(c, "服务暂时不可用，请稍后重试")
+		case strings.Contains(errMsg, "生成验证码"):
+			response.InternalError(c, "验证码生成失败，请稍后重试")
+		case strings.Contains(errMsg, "存储验证码"):
+			response.InternalError(c, "验证码保存失败，请稍后重试")
+		default:
+			response.InternalError(c, "发送验证码失败，请稍后重试")
+		}
 		return
 	}
 
@@ -51,10 +65,16 @@ func (h *AuthHandler) SendEmailCode(c *gin.Context) {
 	}
 }
 
-// RegisterOrLogin 注册或登录（验证码方式）
-// POST /api/v1/auth/register-or-login
-func (h *AuthHandler) RegisterOrLogin(c *gin.Context) {
-	var req dto.RegisterOrLoginRequest
+// LoginByCode 验证码快捷登录/自动注册
+// POST /api/v1/auth/login-by-code
+// 逻辑：
+// 1. 校验验证码
+// 2. 查询用户是否存在
+//    - 已存在：直接登录
+//    - 不存在：自动创建用户（密码为空），然后登录
+// 3. 返回 JWT Token
+func (h *AuthHandler) LoginByCode(c *gin.Context) {
+	var req dto.LoginByCodeRequest
 
 	// 绑定并验证请求参数
 	if err := c.ShouldBindJSON(&req); err != nil {
@@ -62,33 +82,51 @@ func (h *AuthHandler) RegisterOrLogin(c *gin.Context) {
 		return
 	}
 
-	// 调用 Service 层处理注册/登录
-	resp, err := h.authService.RegisterOrLogin(&req)
+	// 调用 Service 层处理验证码登录/注册
+	resp, err := h.authService.LoginByCode(&req)
 	if err != nil {
-		log.Printf("[RegisterOrLogin] 错误: %v", err)
+		log.Printf("[LoginByCode] 错误: %v", err)
 
 		errMsg := err.Error()
-		switch errMsg {
-		case "验证码已过期或不存在", "验证码错误":
+		switch {
+		case errMsg == "验证码已过期或不存在":
+			response.BadRequest(c, "验证码已过期，请重新获取")
+		case errMsg == "验证码错误":
+			response.BadRequest(c, "验证码错误，请重新输入")
+		case errMsg == "邮箱格式不正确":
 			response.BadRequest(c, errMsg)
+		case strings.Contains(errMsg, "黑名单"):
+			response.Error(c, 403, 403, errMsg)
+		case strings.Contains(errMsg, "风控检查"):
+			response.InternalError(c, "安全验证失败，请稍后重试")
+		case strings.Contains(errMsg, "查询用户"):
+			response.InternalError(c, "用户查询失败，请稍后重试")
+		case strings.Contains(errMsg, "创建用户"):
+			response.InternalError(c, "账户创建失败，请稍后重试")
+		case strings.Contains(errMsg, "生成 Token"):
+			response.InternalError(c, "登录凭证生成失败，请稍后重试")
 		default:
-			response.InternalError(c, "登录失败，请稍后重试")
+			response.InternalError(c, "登录失败: "+errMsg)
 		}
 		return
 	}
 
 	// 根据是否新用户返回不同消息
 	if resp.IsNewUser {
-		response.SuccessWithMessage(c, "注册成功", resp)
+		response.SuccessWithMessage(c, "注册并登录成功", resp)
 	} else {
 		response.SuccessWithMessage(c, "登录成功", resp)
 	}
 }
 
-// PasswordLogin 密码登录（多维账号）
-// POST /api/v1/auth/login/password
-func (h *AuthHandler) PasswordLogin(c *gin.Context) {
-	var req dto.PasswordLoginRequest
+// LoginByPassword 密码登录
+// POST /api/v1/auth/login-by-password
+// 逻辑：
+// 1. 接收 email 和 password
+// 2. 查询用户并比对密码哈希
+// 3. 成功则返回 JWT Token
+func (h *AuthHandler) LoginByPassword(c *gin.Context) {
+	var req dto.LoginByPasswordRequest
 
 	// 绑定并验证请求参数
 	if err := c.ShouldBindJSON(&req); err != nil {
@@ -97,18 +135,24 @@ func (h *AuthHandler) PasswordLogin(c *gin.Context) {
 	}
 
 	// 调用 Service 层处理密码登录
-	resp, err := h.authService.PasswordLogin(&req)
+	resp, err := h.authService.LoginByPassword(&req)
 	if err != nil {
-		log.Printf("[PasswordLogin] 错误: %v", err)
+		log.Printf("[LoginByPassword] 错误: %v", err)
 
 		errMsg := err.Error()
 		switch {
-		case errMsg == "用户不存在":
-			response.NotFound(c, "账号不存在")
-		case errMsg == "密码错误":
-			response.Error(c, 401, 401, "密码错误")
-		case errMsg == "用户未设置密码，请使用验证码登录":
+		case errMsg == "邮箱格式不正确":
 			response.BadRequest(c, errMsg)
+		case errMsg == "用户不存在":
+			response.NotFound(c, "该邮箱未注册，请先使用验证码登录")
+		case errMsg == "密码为空":
+			response.BadRequest(c, "您尚未设置密码，请使用验证码方式登录")
+		case errMsg == "密码错误":
+			response.Error(c, 401, 401, "密码错误，请重新输入")
+		case strings.Contains(errMsg, "bcrypt"):
+			response.InternalError(c, "密码验证失败，请稍后重试")
+		case strings.Contains(errMsg, "生成 Token"):
+			response.InternalError(c, "登录凭证生成失败，请稍后重试")
 		default:
 			response.InternalError(c, "登录失败，请稍后重试")
 		}

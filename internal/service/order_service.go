@@ -14,8 +14,8 @@ import (
 
 // OrderService 订单服务
 type OrderService struct {
-	db                 *gorm.DB
-	userService        *UserService
+	db                  *gorm.DB
+	userService         *UserService
 	notificationService *NotificationService // 通知服务（用于埋点发送通知）
 }
 
@@ -39,7 +39,7 @@ func (s *OrderService) SubmitCommission(req *dto.SubmitCommissionRequest, client
 	// 进行中订单定义：status 既不是 COMPLETED 也不是 CANCELLED
 	var existingOrderCount int64
 	if err := s.db.Model(&models.CommissionOrder{}).
-		Where("client_id = ? AND artist_id = ? AND status NOT IN (?, ?)", 
+		Where("client_id = ? AND artist_id = ? AND status NOT IN (?, ?)",
 			clientID, req.ArtistID, models.OrderStatusCompleted, models.OrderStatusCancelled).
 		Count(&existingOrderCount).Error; err != nil {
 		return nil, fmt.Errorf("检查进行中订单失败: %w", err)
@@ -68,7 +68,7 @@ func (s *OrderService) SubmitCommission(req *dto.SubmitCommissionRequest, client
 	now := time.Now()
 	order := &models.CommissionOrder{
 		OrderNo:       orderNo,
-		ClientID:      clientID,  // 直接使用 JWT 中解析的合法用户ID
+		ClientID:      clientID, // 直接使用 JWT 中解析的合法用户ID
 		ArtistID:      req.ArtistID,
 		Status:        models.OrderStatusSubmitted,
 		OrderType:     req.OrderType,
@@ -85,10 +85,10 @@ func (s *OrderService) SubmitCommission(req *dto.SubmitCommissionRequest, client
 
 	// 6. 组装响应
 	resp := &dto.SubmitCommissionResponse{
-		OrderNo:    order.OrderNo,
-		OrderID:    order.ID,
-		Status:     order.Status,
-		CreatedAt:  order.CreatedAt.Format(time.RFC3339),
+		OrderNo:   order.OrderNo,
+		OrderID:   order.ID,
+		Status:    order.Status,
+		CreatedAt: order.CreatedAt.Format(time.RFC3339),
 	}
 
 	return resp, nil
@@ -164,11 +164,63 @@ func (s *OrderService) GetOrderByOrderNo(orderNo string) (*dto.OrderDetailRespon
 	return resp, nil
 }
 
+// GetPublicCommissions 获取公开的委托列表（供游客浏览）
+// 只返回非敏感状态的委托，且脱敏客户信息
+func (s *OrderService) GetPublicCommissions() (*dto.PublicCommissionsResponse, error) {
+	var orders []models.CommissionOrder
+
+	// 查询已确认、进行中、已完成状态的订单（不包含草稿和已取消）
+	if err := s.db.Preload("Artist").
+		Where("status IN (?)", []models.OrderStatus{
+			models.OrderStatusConfirmed,
+			models.OrderStatusInProgress,
+			models.OrderStatusDraftDelivered,
+			models.OrderStatusFinalDelivered,
+			models.OrderStatusCompleted,
+		}).
+		Order("created_at DESC").
+		Limit(50).
+		Find(&orders).Error; err != nil {
+		return nil, fmt.Errorf("查询委托列表失败: %w", err)
+	}
+
+	// 组装响应数据（脱敏）
+	var commissions []dto.PublicCommissionItem
+	for _, order := range orders {
+		item := dto.PublicCommissionItem{
+			OrderNo:     order.OrderNo,
+			Status:      order.Status,
+			StatusText:  getOrderStatusText(order.Status),
+			OrderType:   order.OrderType,
+			Title:       order.Title,
+			Description: truncateString(order.Description, 100), // 截断描述
+			CreatedAt:   order.CreatedAt.Format(time.RFC3339),
+		}
+
+		// 只返回画师信息
+		if order.Artist.UID > 0 {
+			item.Artist = dto.ArtistInfo{
+				UID:       order.Artist.UID,
+				Nickname:  order.Artist.Nickname,
+				AvatarURL: order.Artist.AvatarURL,
+				Verified:  order.Artist.ArtistVerified,
+			}
+		}
+
+		commissions = append(commissions, item)
+	}
+
+	return &dto.PublicCommissionsResponse{
+		Commissions: commissions,
+		Total:       len(commissions),
+	}, nil
+}
+
 // generateOrderNo 生成订单号：CO-年月日-随机6位字符
 // 示例：CO-20240311-a3f9b2
 func (s *OrderService) generateOrderNo() (string, error) {
 	dateStr := time.Now().Format("20060102")
-	
+
 	// 生成6位随机字符（小写字母+数字）
 	randomStr, err := generateRandomString(6)
 	if err != nil {
@@ -235,16 +287,16 @@ func formatTime(t *time.Time) string {
 // key: 当前状态, value: 允许转移到的目标状态列表
 var validStatusTransitions = map[models.OrderStatus][]models.OrderStatus{
 	models.OrderStatusSubmitted: {
-		models.OrderStatusQuoted,      // 提交 -> 报价
-		models.OrderStatusCancelled,   // 提交 -> 取消
+		models.OrderStatusQuoted,    // 提交 -> 报价
+		models.OrderStatusCancelled, // 提交 -> 取消
 	},
 	models.OrderStatusQuoted: {
-		models.OrderStatusConfirmed,   // 报价 -> 确认合作
-		models.OrderStatusCancelled,   // 报价 -> 取消
+		models.OrderStatusConfirmed, // 报价 -> 确认合作
+		models.OrderStatusCancelled, // 报价 -> 取消
 	},
 	models.OrderStatusConfirmed: {
-		models.OrderStatusInProgress,  // 确认 -> 进行中
-		models.OrderStatusCancelled,   // 确认 -> 取消（特殊情况，可能有违约金）
+		models.OrderStatusInProgress, // 确认 -> 进行中
+		models.OrderStatusCancelled,  // 确认 -> 取消（特殊情况，可能有违约金）
 	},
 	models.OrderStatusInProgress: {
 		models.OrderStatusDraftDelivered, // 进行中 -> 草稿交付
@@ -255,8 +307,8 @@ var validStatusTransitions = map[models.OrderStatus][]models.OrderStatus{
 		models.OrderStatusFinalDelivered, // 草稿交付 -> 终稿交付
 	},
 	models.OrderStatusFinalDelivered: {
-		models.OrderStatusCompleted,   // 终稿交付 -> 完成
-		models.OrderStatusInProgress,  // 终稿交付 -> 回到修改（返工）
+		models.OrderStatusCompleted,  // 终稿交付 -> 完成
+		models.OrderStatusInProgress, // 终稿交付 -> 回到修改（返工）
 	},
 	models.OrderStatusCompleted: {}, // 终态，不可转移
 	models.OrderStatusCancelled: {}, // 终态，不可转移

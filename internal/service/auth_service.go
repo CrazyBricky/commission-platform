@@ -108,14 +108,14 @@ func (s *AuthService) SendEmailCode(req *dto.SendEmailCodeRequest) (*dto.SendEma
 	}, nil
 }
 
-// ==================== 注册或登录 ====================
+// ==================== 双模登录：验证码登录/自动注册 ====================
 
-// RegisterOrLogin 注册或登录
+// LoginByCode 验证码快捷登录/自动注册
 // - 验证邮箱验证码
-// - 如果用户不存在，创建新用户（默认角色 CLIENT，普通用户）
+// - 如果用户不存在，自动创建新用户（密码为空，需后续设置）
 // - 如果用户存在，直接登录
 // - 下发 JWT Token
-func (s *AuthService) RegisterOrLogin(req *dto.RegisterOrLoginRequest) (*dto.RegisterOrLoginResponse, error) {
+func (s *AuthService) LoginByCode(req *dto.LoginByCodeRequest) (*dto.LoginByCodeResponse, error) {
 	ctx := context.Background()
 	email := req.Email
 	code := req.Code
@@ -203,7 +203,7 @@ func (s *AuthService) RegisterOrLogin(req *dto.RegisterOrLoginRequest) (*dto.Reg
 		emailStr = *user.Email
 	}
 
-	resp := &dto.RegisterOrLoginResponse{
+	resp := &dto.LoginByCodeResponse{
 		IsNewUser: isNewUser,
 		User: dto.UserInfo{
 			// 注意：对外绝不暴露底层自增ID，只返回UID
@@ -221,6 +221,16 @@ func (s *AuthService) RegisterOrLogin(req *dto.RegisterOrLoginRequest) (*dto.Reg
 	}
 
 	return resp, nil
+}
+
+// RegisterOrLogin 注册或登录（已废弃，保留兼容）
+// Deprecated: 使用 LoginByCode 替代
+func (s *AuthService) RegisterOrLogin(req *dto.RegisterOrLoginRequest) (*dto.RegisterOrLoginResponse, error) {
+	resp, err := s.LoginByCode((*dto.LoginByCodeRequest)(req))
+	if err != nil {
+		return nil, err
+	}
+	return (*dto.RegisterOrLoginResponse)(resp), nil
 }
 
 // RefreshToken 刷新 Token
@@ -345,43 +355,60 @@ func (s *AuthService) SetPassword(userUID int64, req *dto.SetPasswordRequest) er
 	return nil
 }
 
-// ==================== 密码登录 ====================
+// ==================== 双模登录：密码登录 ====================
 
-// PasswordLogin 多维账号密码登录
-// 支持：邮箱/UID/QQ号 + 密码
-func (s *AuthService) PasswordLogin(req *dto.PasswordLoginRequest) (*dto.PasswordLoginResponse, error) {
-	// 1. 根据账号类型查找用户
-	user, err := s.findUserByAccount(req.Account)
-	if err != nil {
-		return nil, err
+// LoginByPassword 邮箱密码登录
+// - 验证邮箱格式
+// - 查询用户并比对密码哈希
+// - 成功则返回 JWT Token
+func (s *AuthService) LoginByPassword(req *dto.LoginByPasswordRequest) (*dto.LoginByPasswordResponse, error) {
+	email := req.Email
+	password := req.Password
+
+	// 0. 黑名单风控检查
+	var blacklist models.Blacklist
+	if err := s.db.Where("type = ? AND value = ?", models.BlacklistTypeEmail, email).First(&blacklist).Error; err == nil {
+		return nil, fmt.Errorf("抱歉，该账号存在违规行为，已被平台限制登录")
+	} else if !errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, fmt.Errorf("风控检查失败: %w", err)
 	}
 
-	// 2. 校验密码
+	// 1. 查询用户
+	var user models.User
+	if err := s.db.Where("email = ?", email).First(&user).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, fmt.Errorf("用户不存在")
+		}
+		return nil, fmt.Errorf("查询用户失败: %w", err)
+	}
+
+	// 2. 检查密码是否为空
 	if user.PasswordHash == "" {
-		return nil, fmt.Errorf("用户未设置密码，请使用验证码登录")
+		return nil, fmt.Errorf("密码为空")
 	}
 
-	if err := bcrypt.CompareHashAndPassword([]byte(user.PasswordHash), []byte(req.Password)); err != nil {
+	// 3. 校验密码
+	if err := bcrypt.CompareHashAndPassword([]byte(user.PasswordHash), []byte(password)); err != nil {
 		return nil, fmt.Errorf("密码错误")
 	}
 
-	// 3. 更新最后登录时间
+	// 4. 更新最后登录时间
 	now := time.Now()
 	s.db.Model(&user).Update("last_login_at", &now)
 
-	// 4. 生成 JWT Token 对
+	// 5. 生成 JWT Token 对
 	tokenPair, err := jwt.GenerateTokenPair(user.UID, user.Role, nil)
 	if err != nil {
 		return nil, fmt.Errorf("生成 Token 失败: %w", err)
 	}
 
-	// 5. 组装响应
+	// 6. 组装响应
 	emailStr := ""
 	if user.Email != nil {
 		emailStr = *user.Email
 	}
 
-	resp := &dto.PasswordLoginResponse{
+	return &dto.LoginByPasswordResponse{
 		User: dto.UserInfo{
 			UID:       user.UID,
 			Email:     emailStr,
@@ -394,9 +421,22 @@ func (s *AuthService) PasswordLogin(req *dto.PasswordLoginRequest) (*dto.Passwor
 			RefreshToken: tokenPair.RefreshToken,
 			ExpiresIn:    tokenPair.ExpiresIn,
 		},
-	}
+	}, nil
+}
 
-	return resp, nil
+// PasswordLogin 多维账号密码登录（已废弃，保留兼容）
+// Deprecated: 使用 LoginByPassword 替代
+func (s *AuthService) PasswordLogin(req *dto.OldPasswordLoginRequest) (*dto.PasswordLoginResponse, error) {
+	// 转换为新接口（旧接口的 Account 对应 Email）
+	newReq := &dto.LoginByPasswordRequest{
+		Email:    req.Account,
+		Password: req.Password,
+	}
+	resp, err := s.LoginByPassword(newReq)
+	if err != nil {
+		return nil, err
+	}
+	return (*dto.PasswordLoginResponse)(resp), nil
 }
 
 // findUserByAccount 根据账号查找用户

@@ -10,6 +10,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/gin-contrib/cors"
 	"github.com/gin-gonic/gin"
 	"github.com/redis/go-redis/v9"
 	
@@ -100,7 +101,7 @@ func main() {
 	orderHandler := handler.NewOrderHandler(orderService)
 	
 	// 个人中心服务
-	meService := service.NewMeService(db)
+	meService := service.NewMeService(db, rdb, cfg)
 	meHandler := handler.NewMeHandler(meService)
 	
 	// 站点配置服务
@@ -114,6 +115,10 @@ func main() {
 	// 文件上传服务（Stage 8 新增）
 	uploadService := service.NewUploadService("/uploads")
 	uploadHandler := handler.NewUploadHandler(uploadService)
+	
+	// 画师个人空间服务（SaaS 化核心）
+	spaceService := service.NewSpaceService(db)
+	spaceHandler := handler.NewSpaceHandler(spaceService)
 
 	// 交付物服务（注入通知服务用于埋点）
 	deliverableService := service.NewDeliverableService(db, uploadService, notificationService)
@@ -132,6 +137,18 @@ func main() {
 
 	// ==================== 初始化 Gin 服务 ====================
 	r := gin.Default()
+
+	// ==================== CORS 跨域配置 ====================
+	// 允许前端开发服务器跨域访问
+	// 注意：AllowCredentials=true 时，AllowOrigins 不能为 ["*"]，必须指定具体域名
+	r.Use(cors.New(cors.Config{
+		AllowOrigins:     []string{"http://localhost:3000", "http://127.0.0.1:3000"}, // 前端开发服务器地址
+		AllowMethods:     []string{"GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"},
+		AllowHeaders:     []string{"Origin", "Content-Type", "Authorization", "Accept", "X-Requested-With"},
+		ExposeHeaders:    []string{"Content-Length", "Authorization"},
+		AllowCredentials: true,
+		MaxAge:           12 * time.Hour,
+	}))
 
 	// 静态文件服务（Stage 8 新增）：让前端能直接访问上传的文件
 	// 访问路径: /uploads/filename -> 本地文件 ./uploads/filename
@@ -155,17 +172,38 @@ func main() {
 		// 认证相关
 		auth := apiV1.Group("/auth")
 		{
+			// 发送邮箱验证码
 			auth.POST("/email/send-code", authHandler.SendEmailCode)
-			auth.POST("/register-or-login", authHandler.RegisterOrLogin)
-			auth.POST("/login/password", authHandler.PasswordLogin) // 多维密码登录
+			
+			// 双模登录：验证码快捷登录/自动注册
+			auth.POST("/login-by-code", authHandler.LoginByCode)
+			
+			// 双模登录：密码登录
+			auth.POST("/login-by-password", authHandler.LoginByPassword)
+			
+			// Token 刷新
 			auth.POST("/refresh", authHandler.RefreshToken)
+			
+			// QQ登录
+			auth.GET("/qq/auth-url", meHandler.QQAuthURL)       // 获取QQ授权URL
+			auth.GET("/qq/callback", meHandler.QQCallback)      // QQ登录回调
+			
+			// 兼容旧接口（已废弃）
+			auth.POST("/register-or-login", authHandler.LoginByCode)   // 旧接口映射到新接口
+			auth.POST("/login/password", authHandler.LoginByPassword) // 旧接口映射到新接口
 		}
 		
 		// 订单查询（公开）
 		apiV1.GET("/orders/:order_no", orderHandler.GetOrderByOrderNo)
 		
+		// 委托列表查询（公开 - 供游客浏览大厅）
+		apiV1.GET("/commissions", orderHandler.GetPublicCommissions)
+		
 		// 站点主页配置（公开）
 		apiV1.GET("/site/home", siteConfigHandler.GetSiteHome)
+		
+		// ==================== SaaS 化：画师个人空间（公开）====================
+		apiV1.GET("/space/:slug", spaceHandler.GetSpaceBySlug)
 		
 		// ==================== 需要认证的路由 ====================
 		authorized := apiV1.Group("/")
@@ -182,6 +220,26 @@ func main() {
 			
 			// 我的委托列表
 			authorized.GET("/me/orders", meHandler.GetMyOrders)
+
+			// ==================== 个人中心 ====================
+			// 获取个人信息
+			authorized.GET("/user/profile", meHandler.GetProfile)
+			// 更新个人资料
+			authorized.PUT("/user/profile", meHandler.UpdateProfile)
+			// 修改/设置密码
+			authorized.PUT("/user/password", meHandler.UpdatePassword)
+			// 绑定QQ（已登录用户）
+			authorized.GET("/user/qq/bind", meHandler.QQAuthURL)
+			// 注销账号
+			authorized.DELETE("/user/account", meHandler.DeleteAccount)
+			
+			// ==================== SaaS 化：画师个人空间装修 ====================
+			// 更新页面配置（画师装修）
+			authorized.PUT("/user/page-config", spaceHandler.UpdatePageConfig)
+			// 更新专属 URL 标识
+			authorized.PUT("/user/slug", spaceHandler.UpdateSlug)
+			// 获取我的空间信息
+			authorized.GET("/user/space", spaceHandler.GetMySpace)
 
 			// 交付物管理（防白嫖核心功能）
 			authorized.POST("/orders/:order_no/deliverables", deliverableHandler.UploadDeliverable)
@@ -214,6 +272,7 @@ func main() {
 			
 			// ==================== Stage 8 新增：文件上传 ====================
 			authorized.POST("/upload", uploadHandler.UploadFile)
+			authorized.POST("/upload/avatar", uploadHandler.UploadAvatar)
 
 			// ==================== 画师入驻申请 ====================
 			authorized.POST("/me/artist-application", meHandler.SubmitArtistApplication)
