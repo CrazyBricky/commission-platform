@@ -2,6 +2,7 @@ package handler
 
 import (
 	"log"
+	"strconv"
 
 	"github.com/crizybrick/commission-platform/internal/dto"
 	"github.com/crizybrick/commission-platform/internal/middleware"
@@ -132,6 +133,27 @@ func (h *ChatHandler) GetMessages(c *gin.Context) {
 	response.Success(c, resp)
 }
 
+// GetThreads 获取用户的所有聊天会话列表
+// GET /api/v1/chat/threads
+func (h *ChatHandler) GetThreads(c *gin.Context) {
+	// 获取当前用户ID
+	userID, exists := middleware.GetUserID(c)
+	if !exists {
+		response.Unauthorized(c, "未登录或登录已过期")
+		return
+	}
+
+	// 调用 Service 层
+	resp, err := h.chatService.GetThreads(userID)
+	if err != nil {
+		log.Printf("[GetThreads] 错误: %v", err)
+		response.InternalError(c, "获取会话列表失败，请稍后重试")
+		return
+	}
+
+	response.Success(c, resp)
+}
+
 // MarkAsRead 标记消息已读
 // POST /api/v1/chat/read
 func (h *ChatHandler) MarkAsRead(c *gin.Context) {
@@ -166,4 +188,40 @@ func (h *ChatHandler) MarkAsRead(c *gin.Context) {
 	}
 
 	response.SuccessWithMessage(c, "标记已读成功", nil)
+}
+
+// ClearHistory 清除当前用户的聊天记录
+// POST /api/v1/chat/threads/:id/clear
+func (h *ChatHandler) ClearHistory(c *gin.Context) {
+	// 获取当前用户ID
+	userID, exists := middleware.GetUserID(c)
+	if !exists {
+		response.Unauthorized(c, "未登录或登录已过期")
+		return
+	}
+
+	// 解析线程ID
+	threadID, err := strconv.ParseUint(c.Param("id"), 10, 64)
+	if err != nil {
+		response.BadRequest(c, "无效的线程ID")
+		return
+	}
+
+	// 调用 Service 层
+	if err := h.chatService.ClearHistory(threadID, userID); err != nil {
+		log.Printf("[ClearHistory] 错误: %v", err)
+		
+		errMsg := err.Error()
+		switch {
+		case errMsg == "聊天线程不存在":
+			response.NotFound(c, errMsg)
+		case errMsg == "无权访问该聊天线程":
+			response.Error(c, 403, 403, errMsg)
+		default:
+			response.InternalError(c, "操作失败，请稍后重试")
+		}
+		return
+	}
+
+	response.SuccessWithMessage(c, "清除记录成功", nil)
 }

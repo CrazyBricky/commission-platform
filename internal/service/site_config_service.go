@@ -100,11 +100,10 @@ func (s *SiteConfigService) GetSiteHome() (*dto.GetSiteHomeResponse, error) {
 		return nil, err
 	}
 
-	// 查询推荐画师（前6位，已认证且开放约稿的画师）
+	// 查询推荐画师（从已注册的画师中随机抽选6位）
 	var artists []models.User
-	s.db.Where("role = ? AND artist_verified = ? AND commission_open = ?", 
-		models.UserRoleArtist, true, true).
-		Order("created_at DESC").
+	s.db.Where("role = ?", models.UserRoleArtist).
+		Order("RAND()").
 		Limit(6).
 		Find(&artists)
 
@@ -114,6 +113,7 @@ func (s *SiteConfigService) GetSiteHome() (*dto.GetSiteHomeResponse, error) {
 		card := dto.ArtistCard{
 			UID:           artist.UID,
 			Nickname:      artist.Nickname,
+			Slug:          artist.Slug,
 			AvatarURL:     artist.AvatarURL,
 			Bio:           artist.Bio,
 			PriceRangeMin: artist.PriceRangeMin,

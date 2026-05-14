@@ -50,6 +50,11 @@ func InitEmailConfig(cfg *email.Config) {
 
 // SendEmailCode 发送邮箱验证码
 func (s *AuthService) SendEmailCode(req *dto.SendEmailCodeRequest) (*dto.SendEmailCodeResponse, error) {
+	// 🔥 检查 Redis 是否可用
+	if s.rdb == nil {
+		return nil, fmt.Errorf("验证码服务暂不可用（Redis 未连接）")
+	}
+	
 	ctx := context.Background()
 	recipientEmail := req.Email
 
@@ -116,6 +121,11 @@ func (s *AuthService) SendEmailCode(req *dto.SendEmailCodeRequest) (*dto.SendEma
 // - 如果用户存在，直接登录
 // - 下发 JWT Token
 func (s *AuthService) LoginByCode(req *dto.LoginByCodeRequest) (*dto.LoginByCodeResponse, error) {
+	// 🔥 检查 Redis 是否可用
+	if s.rdb == nil {
+		return nil, fmt.Errorf("验证码服务暂不可用（Redis 未连接）")
+	}
+	
 	ctx := context.Background()
 	email := req.Email
 	code := req.Code

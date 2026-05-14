@@ -94,6 +94,37 @@ func (h *SpaceHandler) UpdatePageConfig(c *gin.Context) {
 	response.Success(c, resp)
 }
 
+// GetPageConfig 获取当前画师的页面配置
+// GET /api/v1/user/page-config
+// 需要 JWT Token
+func (h *SpaceHandler) GetPageConfig(c *gin.Context) {
+	// 从 JWT Context 获取用户ID
+	userID, exists := middleware.GetUserID(c)
+	if !exists {
+		response.Unauthorized(c, "未登录或登录已过期")
+		return
+	}
+	
+	// 调用 Service 获取配置
+	resp, err := h.spaceService.GetPageConfig(userID)
+	if err != nil {
+		log.Printf("[GetPageConfig] 错误: %v", err)
+		
+		errMsg := err.Error()
+		switch {
+		case errMsg == "用户不存在":
+			response.NotFound(c, errMsg)
+		case errMsg == "只有画师可以获取个人空间配置":
+			response.Error(c, http.StatusForbidden, 403, errMsg)
+		default:
+			response.InternalError(c, "获取配置失败")
+		}
+		return
+	}
+	
+	response.Success(c, resp)
+}
+
 // UpdateSlug 更新用户的专属 URL 标识
 // PUT /api/v1/user/slug
 // 需要 JWT Token

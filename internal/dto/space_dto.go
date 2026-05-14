@@ -52,16 +52,81 @@ type ContactInfoDTO struct {
 	Twitter string `json:"twitter,omitempty"`
 }
 
+// SiteConfigDTO 站点信息配置
+type SiteConfigDTO struct {
+	Name       string `json:"name,omitempty" binding:"omitempty,max=100"`
+	Logo       string `json:"logo,omitempty" binding:"omitempty,max=2000"`
+	Favicon    string `json:"favicon,omitempty" binding:"omitempty,max=500"`
+	FontFamily string `json:"font_family,omitempty" binding:"omitempty,max=200"`
+	LogoSize   int    `json:"logo_size,omitempty" binding:"omitempty,min=28,max=120"`
+}
+
+// ThemeConfigDTO 主题配色配置
+type ThemeConfigDTO struct {
+	PrimaryColor   string `json:"primary_color,omitempty" binding:"omitempty,max=20"`
+	PrimaryDark    string `json:"primary_dark,omitempty" binding:"omitempty,max=20"`
+	SecondaryColor string `json:"secondary_color,omitempty" binding:"omitempty,max=20"`
+	AccentColor    string `json:"accent_color,omitempty" binding:"omitempty,max=20"`
+	BgLight        string `json:"bg_light,omitempty" binding:"omitempty,max=20"`
+}
+
+// BackgroundConfigDTO 背景配置
+type BackgroundConfigDTO struct {
+	Enabled        bool   `json:"enabled"`
+	Type           string `json:"type,omitempty" binding:"omitempty,oneof=color image gradient"`
+	Value          string `json:"value,omitempty" binding:"omitempty,max=500"`
+	Color          string `json:"color,omitempty" binding:"omitempty,max=20"`
+	Image          string `json:"image,omitempty" binding:"omitempty,max=500"`
+	Opacity        float64 `json:"opacity,omitempty" binding:"omitempty,min=0,max=1"`
+	GradientFrom   string `json:"gradient_from,omitempty" binding:"omitempty,max=20"`
+	GradientTo     string `json:"gradient_to,omitempty" binding:"omitempty,max=20"`
+	GradientAngle  int    `json:"gradient_angle,omitempty" binding:"omitempty,min=0,max=360"`
+}
+
+// HeroSlideDTO 轮播图条目
+type HeroSlideDTO struct {
+	Image string `json:"image,omitempty" binding:"omitempty,max=500"`
+	Title string `json:"title,omitempty" binding:"omitempty,max=200"`
+	Desc  string `json:"desc,omitempty" binding:"omitempty,max=500"`
+}
+
+// HeroConfigDTO 首页轮播配置
+type HeroConfigDTO struct {
+	Enabled bool           `json:"enabled"`
+	Slides  []HeroSlideDTO `json:"slides,omitempty"`
+}
+
+// GalleryWorkDTO 作品条目
+type GalleryWorkDTO struct {
+	ID       int    `json:"id"`
+	Image    string `json:"image,omitempty" binding:"omitempty,max=500"`
+	Title    string `json:"title,omitempty" binding:"omitempty,max=200"`
+	Category string `json:"category,omitempty" binding:"omitempty,max=50"`
+}
+
+// GalleryConfigDTO 作品展示配置
+type GalleryConfigDTO struct {
+	Title    string           `json:"title,omitempty" binding:"omitempty,max=100"`
+	Subtitle string           `json:"subtitle,omitempty" binding:"omitempty,max=200"`
+	Works    []GalleryWorkDTO `json:"works,omitempty"`
+}
+
 // UpdatePageConfigRequest 更新页面配置请求（需要登录）
 type UpdatePageConfigRequest struct {
+	// 站点信息
+	Site SiteConfigDTO `json:"site,omitempty"`
+	
 	// 主题配色
-	PrimaryColor    string `json:"primary_color,omitempty" binding:"omitempty,max=20"`
-	BackgroundColor string `json:"background_color,omitempty" binding:"omitempty,max=20"`
-	TextColor       string `json:"text_color,omitempty" binding:"omitempty,max=20"`
+	Theme ThemeConfigDTO `json:"theme,omitempty"`
 	
 	// 背景设置
-	BackgroundImage string `json:"background_image,omitempty" binding:"omitempty,max=500"`
-	BackgroundStyle string `json:"background_style,omitempty" binding:"omitempty,oneof=cover tile"`
+	Background BackgroundConfigDTO `json:"background,omitempty"`
+	
+	// 首页轮播
+	Hero HeroConfigDTO `json:"hero,omitempty"`
+	
+	// 作品展示
+	Gallery GalleryConfigDTO `json:"gallery,omitempty"`
 	
 	// 模块显隐
 	ShowGallery    *bool `json:"show_gallery,omitempty"`
@@ -69,20 +134,43 @@ type UpdatePageConfigRequest struct {
 	ShowPriceTable *bool `json:"show_price_table,omitempty"`
 	ShowContact    *bool `json:"show_contact,omitempty"`
 	
-	// 自定义内容
-	CustomCSS    string `json:"custom_css,omitempty" binding:"omitempty,max=5000"`
-	CustomHeader string `json:"custom_header,omitempty" binding:"omitempty,max=2000"`
-	CustomFooter string `json:"custom_footer,omitempty" binding:"omitempty,max=2000"`
-	
 	// 布局
 	LayoutType  string `json:"layout_type,omitempty" binding:"omitempty,oneof=default grid masonry"`
 	AvatarStyle string `json:"avatar_style,omitempty" binding:"omitempty,oneof=circle square rounded"`
 }
 
+// FullPageConfigResponse 完整页面配置响应（包含所有新字段）
+type FullPageConfigResponse struct {
+	// 站点信息
+	Site SiteConfigDTO `json:"site"`
+	
+	// 主题配色
+	Theme ThemeConfigDTO `json:"theme"`
+	
+	// 背景设置
+	Background BackgroundConfigDTO `json:"background"`
+	
+	// 首页轮播
+	Hero HeroConfigDTO `json:"hero"`
+	
+	// 作品展示
+	Gallery GalleryConfigDTO `json:"gallery"`
+	
+	// 模块显隐
+	ShowGallery    bool `json:"show_gallery"`
+	ShowCommission bool `json:"show_commission"`
+	ShowPriceTable bool `json:"show_price_table"`
+	ShowContact    bool `json:"show_contact"`
+	
+	// 布局
+	LayoutType  string `json:"layout_type,omitempty"`
+	AvatarStyle string `json:"avatar_style,omitempty"`
+}
+
 // UpdatePageConfigResponse 更新页面配置响应
 type UpdatePageConfigResponse struct {
-	Message string        `json:"message"`
-	Config  PageConfigDTO `json:"config"`
+	Message string               `json:"message"`
+	Config  FullPageConfigResponse `json:"config"`
 }
 
 // UpdateSlugRequest 更新专属URL标识请求

@@ -55,7 +55,8 @@ func (s *OrderService) SubmitCommission(req *dto.SubmitCommissionRequest, client
 	}
 
 	// 4. 处理参考图（JSON序列化）
-	var referencesJSON string
+	// 确保空值时使用合法的 JSON 空数组 "[]"，避免 MySQL JSON 字段插入空字符串报错
+	referencesJSON := "[]"
 	if len(req.References) > 0 {
 		refsBytes, err := json.Marshal(req.References)
 		if err != nil {
@@ -74,7 +75,8 @@ func (s *OrderService) SubmitCommission(req *dto.SubmitCommissionRequest, client
 		OrderType:     req.OrderType,
 		Title:         req.Title,
 		Description:   req.Description,
-		References:    referencesJSON,
+		References:    referencesJSON, // 始终设置为合法 JSON: "[]" 或有效数组
+		Deliverables:  "[]",           // 交付物列表，初始为空数组
 		PaymentStatus: models.PaymentStatusUnpaid,
 		SubmittedAt:   &now,
 	}

@@ -8,8 +8,10 @@ import (
 
 // CreateOrGetThreadRequest 创建或获取聊天线程请求
 type CreateOrGetThreadRequest struct {
-	// 关联订单ID（必填）
-	OrderID uint64 `json:"order_id" binding:"required,gt=0"`
+	// 关联订单ID（与画师ID二选一）
+	OrderID uint64 `json:"order_id" binding:"omitempty,gt=0"`
+	// 画师ID（用于无订单的私信场景）
+	ArtistID int64 `json:"artist_id" binding:"omitempty,gt=0"`
 }
 
 // ChatThreadResponse 聊天线程响应
@@ -28,6 +30,9 @@ type ChatThreadResponse struct {
 
 	// 未读数（根据当前用户角色返回对应的未读数）
 	UnreadCount int `json:"unread_count"`
+
+	// 对方用户昵称（便于前端展示）
+	OtherUserName string `json:"other_user_name,omitempty"`
 
 	CreatedAt string `json:"created_at"`
 }
@@ -148,4 +153,11 @@ type WSOrderPayload struct {
 // MarkAsReadRequest 标记消息已读请求
 type MarkAsReadRequest struct {
 	ThreadID uint64 `json:"thread_id" binding:"required,gt=0"`
+}
+
+// ==================== 获取会话列表 ====================
+
+// GetThreadsResponse 获取会话列表响应
+type GetThreadsResponse struct {
+	Threads []ChatThreadResponse `json:"threads"`
 }

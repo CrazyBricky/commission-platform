@@ -1,0 +1,32 @@
+# 敏感配置
+.env
+.env.*
+
+# 编译产物
+*.exe
+*.exe~
+*.dll
+*.so
+*.dylib
+*.test
+*.out
+main
+server
+
+# 日志
+*.log
+logs/
+log/
+
+# IDE
+.vscode/
+.idea/
+
+# 上传文件（运行时生成）
+uploads/
+temp/
+tmp/
+
+# Git
+.git/
+.gitignore

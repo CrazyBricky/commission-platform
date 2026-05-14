@@ -24,15 +24,18 @@ func NewSpaceService(db *gorm.DB) *SpaceService {
 // ==================== 公共接口：获取画师空间信息 ====================
 
 // GetSpaceBySlug 根据 slug 获取画师空间信息（公共接口，无需登录）
+// 支持 slug 或 uid 查询（当 slug 为空时用 uid 兜底）
 func (s *SpaceService) GetSpaceBySlug(slug string) (*dto.SpaceResponse, error) {
 	// 参数校验
 	if slug == "" {
 		return nil, fmt.Errorf("slug 不能为空")
 	}
 	
-	// 查询用户
+	// 查询用户（同时兼容 slug 和 uid 查询）
 	var user models.User
-	if err := s.db.Where("slug = ?", slug).First(&user).Error; err != nil {
+	err := s.db.Where("slug = ? OR uid = ?", slug, slug).First(&user).Error
+	
+	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, fmt.Errorf("画师空间不存在")
 		}
@@ -102,30 +105,109 @@ func (s *SpaceService) UpdatePageConfig(userID int64, req *dto.UpdatePageConfigR
 	// 获取当前的配置
 	config := user.PageConfig
 	
-	// 更新配置字段（只更新传来的非空字段）
-	if req.PrimaryColor != "" {
-		config.PrimaryColor = req.PrimaryColor
+	// 更新站点信息
+	if req.Site.Name != "" {
+		config.Site.Name = req.Site.Name
 	}
-	if req.BackgroundColor != "" {
-		config.BackgroundColor = req.BackgroundColor
+	if req.Site.Logo != "" {
+		config.Site.Logo = req.Site.Logo
 	}
-	if req.TextColor != "" {
-		config.TextColor = req.TextColor
+	if req.Site.Favicon != "" {
+		config.Site.Favicon = req.Site.Favicon
 	}
-	if req.BackgroundImage != "" {
-		config.BackgroundImage = req.BackgroundImage
+	if req.Site.FontFamily != "" {
+		config.Site.FontFamily = req.Site.FontFamily
 	}
-	if req.BackgroundStyle != "" {
-		config.BackgroundStyle = req.BackgroundStyle
+	if req.Site.LogoSize > 0 {
+		config.Site.LogoSize = req.Site.LogoSize
 	}
-	if req.CustomCSS != "" {
-		config.CustomCSS = req.CustomCSS
+	
+	// 更新主题配色
+	if req.Theme.PrimaryColor != "" {
+		config.Theme.PrimaryColor = req.Theme.PrimaryColor
 	}
-	if req.CustomHeader != "" {
-		config.CustomHeader = req.CustomHeader
+	if req.Theme.PrimaryDark != "" {
+		config.Theme.PrimaryDark = req.Theme.PrimaryDark
 	}
-	if req.CustomFooter != "" {
-		config.CustomFooter = req.CustomFooter
+	if req.Theme.SecondaryColor != "" {
+		config.Theme.SecondaryColor = req.Theme.SecondaryColor
+	}
+	if req.Theme.AccentColor != "" {
+		config.Theme.AccentColor = req.Theme.AccentColor
+	}
+	if req.Theme.BgLight != "" {
+		config.Theme.BgLight = req.Theme.BgLight
+	}
+	
+	// 更新背景设置（使用独立类型 PageBackgroundConfig）
+	config.Background.Enabled = req.Background.Enabled
+	if req.Background.Type != "" {
+		config.Background.Type = req.Background.Type
+	}
+	if req.Background.Value != "" {
+		config.Background.Value = req.Background.Value
+	}
+	if req.Background.Color != "" {
+		config.Background.Color = req.Background.Color
+	}
+	if req.Background.Image != "" {
+		config.Background.Image = req.Background.Image
+	}
+	config.Background.Opacity = req.Background.Opacity
+	if req.Background.GradientFrom != "" {
+		config.Background.GradientFrom = req.Background.GradientFrom
+	}
+	if req.Background.GradientTo != "" {
+		config.Background.GradientTo = req.Background.GradientTo
+	}
+	config.Background.GradientAngle = req.Background.GradientAngle
+	
+	// 更新首页轮播
+	config.Hero.Enabled = req.Hero.Enabled
+	if len(req.Hero.Slides) > 0 {
+		slides := make([]models.HeroSlide, len(req.Hero.Slides))
+		for i, slide := range req.Hero.Slides {
+			slides[i] = models.HeroSlide{
+				Image: slide.Image,
+				Title: slide.Title,
+				Desc:  slide.Desc,
+			}
+		}
+		config.Hero.Slides = slides
+	}
+	
+	// 更新作品展示
+	if req.Gallery.Title != "" {
+		config.Gallery.Title = req.Gallery.Title
+	}
+	if req.Gallery.Subtitle != "" {
+		config.Gallery.Subtitle = req.Gallery.Subtitle
+	}
+	if len(req.Gallery.Works) > 0 {
+		works := make([]models.GalleryWork, len(req.Gallery.Works))
+		for i, work := range req.Gallery.Works {
+			works[i] = models.GalleryWork{
+				ID:       work.ID,
+				Image:    work.Image,
+				Title:    work.Title,
+				Category: work.Category,
+			}
+		}
+		config.Gallery.Works = works
+	}
+	
+	// 兼容旧字段更新
+	if req.Theme.PrimaryColor != "" {
+		config.PrimaryColor = req.Theme.PrimaryColor
+	}
+	if req.Theme.BgLight != "" {
+		config.BackgroundColor = req.Theme.BgLight
+	}
+	if req.Theme.SecondaryColor != "" {
+		config.TextColor = req.Theme.SecondaryColor
+	}
+	if req.Background.Image != "" {
+		config.BackgroundImage = req.Background.Image
 	}
 	if req.LayoutType != "" {
 		config.LayoutType = req.LayoutType
@@ -148,15 +230,41 @@ func (s *SpaceService) UpdatePageConfig(userID int64, req *dto.UpdatePageConfigR
 		config.ShowContact = *req.ShowContact
 	}
 	
-	// 保存到数据库
-	if err := s.db.Model(&user).Update("page_config", config).Error; err != nil {
+	// 保存到数据库 - 手动将结构体序列化为JSON字符串
+	configJSON, err := json.Marshal(config)
+	if err != nil {
+		return nil, fmt.Errorf("JSON序列化失败: %w", err)
+	}
+	
+	if err := s.db.Model(&models.User{}).Where("uid = ?", userID).Update("page_config", string(configJSON)).Error; err != nil {
 		return nil, fmt.Errorf("更新配置失败: %w", err)
 	}
 	
 	return &dto.UpdatePageConfigResponse{
 		Message: "页面配置更新成功",
-		Config:  convertPageConfigToDTO(config),
+		Config:  convertPageConfigToFullDTO(config),
 	}, nil
+}
+
+// GetPageConfig 获取当前画师的页面配置（需要登录）
+func (s *SpaceService) GetPageConfig(userID int64) (*dto.FullPageConfigResponse, error) {
+	// 查询用户
+	var user models.User
+	if err := s.db.Where("uid = ?", userID).First(&user).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, fmt.Errorf("用户不存在")
+		}
+		return nil, fmt.Errorf("查询失败: %w", err)
+	}
+	
+	// 检查是否是画师或管理员
+	if user.Role != models.UserRoleArtist && user.Role != models.UserRoleAdmin {
+		return nil, fmt.Errorf("只有画师可以获取个人空间配置")
+	}
+	
+	// 返回完整配置
+	config := convertPageConfigToFullDTO(user.PageConfig)
+	return &config, nil
 }
 
 // UpdateSlug 更新用户的专属 URL 标识
@@ -194,7 +302,7 @@ func (s *SpaceService) UpdateSlug(userID int64, slug string) (*dto.UpdateSlugRes
 
 // ==================== 辅助函数 ====================
 
-// convertPageConfigToDTO 将模型配置转换为 DTO
+// convertPageConfigToDTO 将模型配置转换为 DTO（兼容旧接口）
 func convertPageConfigToDTO(config models.PageConfigJSON) dto.PageConfigDTO {
 	return dto.PageConfigDTO{
 		PrimaryColor:    config.PrimaryColor,
@@ -211,6 +319,112 @@ func convertPageConfigToDTO(config models.PageConfigJSON) dto.PageConfigDTO {
 		CustomFooter:    config.CustomFooter,
 		LayoutType:      config.LayoutType,
 		AvatarStyle:     config.AvatarStyle,
+	}
+}
+
+// convertPageConfigToFullDTO 将模型配置转换为完整的 DTO
+func convertPageConfigToFullDTO(config models.PageConfigJSON) dto.FullPageConfigResponse {
+	// 转换站点信息
+	site := dto.SiteConfigDTO{
+		Name:       config.Site.Name,
+		Logo:       config.Site.Logo,
+		Favicon:    config.Site.Favicon,
+		FontFamily: config.Site.FontFamily,
+		LogoSize:   config.Site.LogoSize,
+	}
+	if site.Name == "" {
+		site.Name = "FUREST"
+	}
+	if site.LogoSize == 0 {
+		site.LogoSize = 56
+	}
+	
+	// 转换主题配置（兼容旧字段）
+	theme := dto.ThemeConfigDTO{
+		PrimaryColor:   config.Theme.PrimaryColor,
+		PrimaryDark:    config.Theme.PrimaryDark,
+		SecondaryColor: config.Theme.SecondaryColor,
+		AccentColor:    config.Theme.AccentColor,
+		BgLight:        config.Theme.BgLight,
+	}
+	// 如果没有新字段但有旧字段，使用旧字段
+	if theme.PrimaryColor == "" && config.PrimaryColor != "" {
+		theme.PrimaryColor = config.PrimaryColor
+	}
+	if theme.BgLight == "" && config.BackgroundColor != "" {
+		theme.BgLight = config.BackgroundColor
+	}
+	if theme.SecondaryColor == "" && config.TextColor != "" {
+		theme.SecondaryColor = config.TextColor
+	}
+	
+	// 转换背景配置（使用 PageBackgroundConfig 类型）
+	background := dto.BackgroundConfigDTO{
+		Enabled:       config.Background.Enabled,
+		Type:          config.Background.Type,
+		Value:         config.Background.Value,
+		Color:         config.Background.Color,
+		Image:         config.Background.Image,
+		Opacity:       config.Background.Opacity,
+		GradientFrom:  config.Background.GradientFrom,
+		GradientTo:    config.Background.GradientTo,
+		GradientAngle: config.Background.GradientAngle,
+	}
+	// 如果没有新字段但有旧字段，使用旧字段
+	if background.Image == "" && config.BackgroundImage != "" {
+		background.Image = config.BackgroundImage
+		background.Enabled = true
+		background.Type = "image"
+	}
+	
+	// 转换首页轮播
+	heroSlides := make([]dto.HeroSlideDTO, len(config.Hero.Slides))
+	for i, slide := range config.Hero.Slides {
+		heroSlides[i] = dto.HeroSlideDTO{
+			Image: slide.Image,
+			Title: slide.Title,
+			Desc:  slide.Desc,
+		}
+	}
+	hero := dto.HeroConfigDTO{
+		Enabled: config.Hero.Enabled,
+		Slides:  heroSlides,
+	}
+	
+	// 转换作品展示
+	works := make([]dto.GalleryWorkDTO, len(config.Gallery.Works))
+	for i, work := range config.Gallery.Works {
+		works[i] = dto.GalleryWorkDTO{
+			ID:       work.ID,
+			Image:    work.Image,
+			Title:    work.Title,
+			Category: work.Category,
+		}
+	}
+	gallery := dto.GalleryConfigDTO{
+		Title:    config.Gallery.Title,
+		Subtitle: config.Gallery.Subtitle,
+		Works:    works,
+	}
+	if gallery.Title == "" {
+		gallery.Title = "作品集"
+	}
+	if gallery.Subtitle == "" {
+		gallery.Subtitle = "精选作品展示"
+	}
+	
+	return dto.FullPageConfigResponse{
+		Site:           site,
+		Theme:          theme,
+		Background:     background,
+		Hero:           hero,
+		Gallery:        gallery,
+		ShowGallery:    config.ShowGallery,
+		ShowCommission: config.ShowCommission,
+		ShowPriceTable: config.ShowPriceTable,
+		ShowContact:    config.ShowContact,
+		LayoutType:     config.LayoutType,
+		AvatarStyle:    config.AvatarStyle,
 	}
 }
 

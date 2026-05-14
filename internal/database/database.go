@@ -5,6 +5,7 @@ import (
 	"log"
 
 	"github.com/crizybrick/commission-platform/internal/config"
+	"github.com/crizybrick/commission-platform/internal/model"
 	"github.com/crizybrick/commission-platform/internal/models"
 	"gorm.io/driver/mysql"
 	"gorm.io/gorm"
@@ -53,6 +54,18 @@ func Migrate(db *gorm.DB) error {
 		&models.ChatThread{},
 		&models.ChatMessage{},
 		&models.Blacklist{},
+		// TodoList 新表
+		&model.ArtistWorkloadConfig{},
+		&model.ArtStyle{},
+		&model.DailyNote{},
+		&model.CalendarEvent{},
+		// 可预约日期
+		&model.AvailableDate{},
+		// 画師空间：作品、关于、联系、动态
+		&model.ArtistWork{},
+		&model.ArtistAbout{},
+		&model.ArtistContact{},
+		&model.Moment{},
 	)
 	if err != nil {
 		return fmt.Errorf("数据库迁移失败: %w", err)

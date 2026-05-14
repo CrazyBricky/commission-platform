@@ -10,13 +10,29 @@ import (
 // Init 初始化配置，加载 .env 文件
 // 在 main.go 中首先调用此函数
 func Init() {
-	// 加载 .env 文件（如果存在）
-	// 注意：.env 文件不应提交到 Git，仅用于本地开发
-	if err := godotenv.Load(); err != nil {
+	// 尝试从多个位置加载 .env 文件
+	// 1. 首先尝试当前工作目录（保持向后兼容）
+	// 2. 然后尝试程序所在目录的 .env 文件
+	// 3. 最后尝试 apps/backend/.env（主仓结构）
+	loaded := false
+	
+	// 尝试加载当前目录的 .env
+	if err := godotenv.Load(); err == nil {
+		fmt.Println("[INFO] Loaded configuration from .env file")
+		loaded = true
+	}
+	
+	// 如果没加载成功，尝试从主仓根目录的 apps/backend/.env 加载
+	if !loaded {
+		if err := godotenv.Load("apps/backend/.env"); err == nil {
+			fmt.Println("[INFO] Loaded configuration from apps/backend/.env")
+			loaded = true
+		}
+	}
+	
+	if !loaded {
 		// 生产环境通常使用真实环境变量，.env 文件不存在不是错误
 		fmt.Println("[INFO] .env file not found, using system environment variables")
-	} else {
-		fmt.Println("[INFO] Loaded configuration from .env file")
 	}
 }
 

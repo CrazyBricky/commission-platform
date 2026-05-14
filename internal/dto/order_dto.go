@@ -43,7 +43,7 @@ type SubmitCommissionResponse struct {
 
 // GetOrderRequest 查询订单请求参数（从URL路径获取）
 type GetOrderRequest struct {
-	OrderNo string `uri:"order_no" binding:"required,len=17,startswith=CO-"`
+	OrderNo string `uri:"order_no" binding:"required,len=18,startswith=CO-"`
 }
 
 // OrderDetailResponse 订单详情响应

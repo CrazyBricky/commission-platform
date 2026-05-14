@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"log"
 	"net/http"
+	"sync"
 	"time"
 
 	"github.com/crizybrick/commission-platform/internal/dto"
@@ -40,6 +41,9 @@ type Client struct {
 
 	// 控制客户端退出的通道
 	Done chan struct{}
+
+	// 保证 Close 只执行一次
+	closeOnce sync.Once
 }
 
 // NewClient 创建新的 WebSocket 客户端
@@ -125,11 +129,13 @@ func (c *Client) WritePump() {
 	}
 }
 
-// Close 关闭客户端连接
+// Close 关闭客户端连接（线程安全，可多次调用）
 func (c *Client) Close() {
-	close(c.Done)
-	close(c.Send)
-	c.Conn.Close()
+	c.closeOnce.Do(func() {
+		close(c.Done)
+		close(c.Send)
+		c.Conn.Close()
+	})
 }
 
 // handleMessage 处理从客户端收到的消息

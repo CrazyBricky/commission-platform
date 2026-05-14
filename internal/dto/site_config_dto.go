@@ -57,6 +57,7 @@ type GetSiteHomeResponse struct {
 type ArtistCard struct {
 	UID           int64    `json:"uid"` // 使用UID而非自增ID
 	Nickname      string   `json:"nickname"`
+	Slug          string   `json:"slug,omitempty"`
 	AvatarURL     string   `json:"avatar_url,omitempty"`
 	Bio           string   `json:"bio,omitempty"`
 	Tags          []string `json:"tags,omitempty"`

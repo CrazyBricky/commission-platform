@@ -126,14 +126,88 @@ type User struct {
 	PageConfig PageConfigJSON `gorm:"type:json;serializer:json;comment:画师个人空间页面配置JSON" json:"page_config,omitempty"`
 }
 
+// HeroSlide 轮播图条目
+type HeroSlide struct {
+	Image string `json:"image,omitempty"`
+	Title string `json:"title,omitempty"`
+	Desc  string `json:"desc,omitempty"`
+}
+
+// HeroConfig 首页轮播配置
+type HeroConfig struct {
+	Enabled bool        `json:"enabled"`
+	Slides  []HeroSlide `json:"slides,omitempty"`
+}
+
+// GalleryWork 作品条目
+type GalleryWork struct {
+	ID       int    `json:"id"`
+	Image    string `json:"image,omitempty"`
+	Title    string `json:"title,omitempty"`
+	Category string `json:"category,omitempty"`
+}
+
+// GalleryConfig 作品展示配置
+type GalleryConfig struct {
+	Title    string        `json:"title,omitempty"`
+	Subtitle string        `json:"subtitle,omitempty"`
+	Works    []GalleryWork `json:"works,omitempty"`
+}
+
+// PageSiteConfig 站点信息配置（用于 PageConfigJSON）
+type PageSiteConfig struct {
+	Name       string `json:"name,omitempty"`
+	Logo       string `json:"logo,omitempty"`
+	Favicon    string `json:"favicon,omitempty"`
+	FontFamily string `json:"font_family,omitempty"`
+	LogoSize   int    `json:"logo_size,omitempty"`
+}
+
+// PageThemeConfig 主题配色配置（用于 PageConfigJSON）
+type PageThemeConfig struct {
+	PrimaryColor   string `json:"primary_color,omitempty"`
+	PrimaryDark    string `json:"primary_dark,omitempty"`
+	SecondaryColor string `json:"secondary_color,omitempty"`
+	AccentColor    string `json:"accent_color,omitempty"`
+	BgLight        string `json:"bg_light,omitempty"`
+}
+
+// PageBackgroundConfig 背景配置（用于 PageConfigJSON）
+type PageBackgroundConfig struct {
+	Enabled       bool    `json:"enabled"`
+	Type          string  `json:"type,omitempty"`
+	Value         string  `json:"value,omitempty"`
+	Color         string  `json:"color,omitempty"`
+	Image         string  `json:"image,omitempty"`
+	Opacity       float64 `json:"opacity,omitempty"`
+	GradientFrom  string  `json:"gradient_from,omitempty"`
+	GradientTo    string  `json:"gradient_to,omitempty"`
+	GradientAngle int     `json:"gradient_angle,omitempty"`
+}
+
 // PageConfigJSON 画师个人空间页面配置
 type PageConfigJSON struct {
+	// 站点信息
+	Site PageSiteConfig `json:"site,omitempty"`
+	
 	// 主题配色
+	Theme PageThemeConfig `json:"theme,omitempty"`
+	
+	// 背景设置
+	Background PageBackgroundConfig `json:"background,omitempty"`
+	
+	// 首页轮播
+	Hero HeroConfig `json:"hero,omitempty"`
+	
+	// 作品展示
+	Gallery GalleryConfig `json:"gallery,omitempty"`
+	
+	// 主题配色（兼容旧字段）
 	PrimaryColor   string `json:"primary_color,omitempty"`   // 主题主色
 	BackgroundColor string `json:"background_color,omitempty"` // 背景色
 	TextColor      string `json:"text_color,omitempty"`       // 文字颜色
 	
-	// 背景设置
+	// 背景设置（兼容旧字段）
 	BackgroundImage string `json:"background_image,omitempty"` // 背景图片URL
 	BackgroundStyle string `json:"background_style,omitempty"` // 背景样式：cover/tile
 	
@@ -409,13 +483,14 @@ type ChatThread struct {
 	UpdatedAt time.Time      `gorm:"comment:最后更新时间（有新消息时更新）" json:"updated_at"`
 	DeletedAt gorm.DeletedAt `gorm:"index;comment:软删除时间" json:"deleted_at,omitempty"`
 
-	// 关联订单（一个订单对应一个聊天线程）
-	OrderID uint64          `gorm:"not null;uniqueIndex:idx_thread_order;comment:关联订单ID" json:"order_id"`
-	Order   CommissionOrder `gorm:"foreignKey:OrderID;references:ID" json:"order,omitempty"`
+	// 关联订单（一个订单对应一个聊天线程，私信时可为0）
+	OrderID uint64          `gorm:"default:0;index:idx_thread_order;comment:关联订单ID" json:"order_id"`
+	// 注意：移除了 GORM 外键约束，因为 order_id=0 的私信线程无法关联订单，避免 AutoMigrate 冲突
+	Order   CommissionOrder `gorm:"-" json:"order,omitempty"`
 
 	// 参与双方（改为int64类型，对应User.UID）
-	ClientID int64 `gorm:"not null;index:idx_thread_client;comment:客户UID" json:"client_id"`
-	ArtistID int64 `gorm:"not null;index:idx_thread_artist;comment:画师UID" json:"artist_id"`
+	ClientID int64 `gorm:"not null;uniqueIndex:idx_thread_participants;comment:客户UID" json:"client_id"`
+	ArtistID int64 `gorm:"not null;uniqueIndex:idx_thread_participants;comment:画师UID" json:"artist_id"`
 
 	// 最后一条消息预览（冗余字段，避免频繁关联查询）
 	LastMessageID   *uint64    `gorm:"comment:最后一条消息ID" json:"last_message_id,omitempty"`
@@ -425,6 +500,10 @@ type ChatThread struct {
 	// 未读消息计数（冗余字段，便于快速查询）
 	ClientUnreadCount int `gorm:"not null;default:0;comment:客户未读消息数" json:"client_unread_count"`
 	ArtistUnreadCount int `gorm:"not null;default:0;comment:画师未读消息数" json:"artist_unread_count"`
+
+	// 聊天记录清除时间（各自独立，互不影响）
+	ClientClearedAt *time.Time `gorm:"comment:客户清除记录时间" json:"client_cleared_at,omitempty"`
+	ArtistClearedAt *time.Time `gorm:"comment:画师清除记录时间" json:"artist_cleared_at,omitempty"`
 }
 
 // TableName 指定表名

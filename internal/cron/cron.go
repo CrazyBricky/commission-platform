@@ -6,6 +6,7 @@ import (
 	"log"
 	"time"
 
+	"github.com/crizybrick/commission-platform/internal/model"
 	"github.com/crizybrick/commission-platform/internal/models"
 	"github.com/robfig/cron/v3"
 	"github.com/redis/go-redis/v9"
@@ -53,6 +54,13 @@ func (cm *CronManager) InitCronJobs() error {
 		return fmt.Errorf("注册心跳任务失败: %w", err)
 	}
 	log.Println("✅ 定时任务已注册: 心跳检测 (每分钟)")
+
+	// ==================== 任务 D：清理过期可预约日期（每天凌晨 3 点）====================
+	_, err = cm.cron.AddFunc("0 0 3 * * *", cm.cleanExpiredAvailableDates)
+	if err != nil {
+		return fmt.Errorf("注册过期可预约日期清理任务失败: %w", err)
+	}
+	log.Println("✅ 定时任务已注册: 过期可预约日期清理 (每天 03:00:00)")
 
 	// 启动定时任务
 	cm.cron.Start()
@@ -190,18 +198,48 @@ func (cm *CronManager) heartbeat() {
 	// 这是一个简单的健康检查任务，用于确认 Cron 引擎正常运行
 	// 可以在这里添加数据库连接检查、Redis 连接检查等
 	
-	ctx := context.Background()
-	
-	// 检查 Redis 连接
-	if err := cm.rdb.Ping(ctx).Err(); err != nil {
-		log.Printf("⚠️ Cron 心跳检测: Redis 连接异常 - %v", err)
-	} else {
-		// 只在特定时间打印（避免日志过多）
-		now := time.Now()
-		if now.Minute() == 0 { // 每小时打印一次
-			log.Println("💓 Cron 心跳检测: 系统运行正常")
+	// 🔥 检查 Redis 连接（如果 Redis 未连接则跳过）
+	if cm.rdb != nil {
+		ctx := context.Background()
+		if err := cm.rdb.Ping(ctx).Err(); err != nil {
+			log.Printf("⚠️ Cron 心跳检测: Redis 连接异常 - %v", err)
 		}
 	}
+	
+	// 只在特定时间打印（避免日志过多）
+	now := time.Now()
+	if now.Minute() == 0 { // 每小时打印一次
+		log.Println("💓 Cron 心跳检测: 系统运行正常")
+	}
+}
+
+// cleanExpiredAvailableDates 任务 D：清理过期可预约日期
+// 每天凌晨 3 点执行，删除日期 < 今天的可预约日期记录
+func (cm *CronManager) cleanExpiredAvailableDates() {
+	const lockKey = "cron:lock:clean_expired_available_dates"
+	const lockExpiry = 5 * time.Minute // 锁有效期 5 分钟
+	
+	// 1. 获取分布式锁
+	acquired, unlock := cm.acquireLock(lockKey, lockExpiry)
+	if !acquired {
+		log.Println("⏭️ 过期可预约日期清理任务：未获取到锁，跳过本次执行")
+		return
+	}
+	defer unlock()
+	
+	log.Println("🧹 开始执行过期可预约日期清理任务...")
+	
+	// 2. 执行清理：删除 date < 今天 的可预约日期
+	today := time.Now().Format("2006-01-02")
+	
+	result := cm.db.Where("date < ?", today).Delete(&model.AvailableDate{})
+	
+	if result.Error != nil {
+		log.Printf("❌ 过期可预约日期清理任务失败: %v", result.Error)
+		return
+	}
+	
+	log.Printf("✅ 过期可预约日期清理完成，共删除 %d 条过期记录", result.RowsAffected)
 }
 
 // ==================== 便捷方法 ====================

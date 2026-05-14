@@ -109,7 +109,7 @@ func main() {
 	siteConfigHandler := handler.NewSiteConfigHandler(siteConfigService)
 	
 	// 聊天服务
-	chatService := service.NewChatService(db)
+	chatService := service.NewChatService(db, hub)
 	chatHandler := handler.NewChatHandler(chatService)
 	
 	// 文件上传服务（Stage 8 新增）
@@ -119,6 +119,21 @@ func main() {
 	// 画师个人空间服务（SaaS 化核心）
 	spaceService := service.NewSpaceService(db)
 	spaceHandler := handler.NewSpaceHandler(spaceService)
+	
+	// 日历排期服务
+	calendarHandler := handler.NewCalendarHandler(db)
+	
+	// 可预约日期服务
+	availableDateHandler := handler.NewAvailableDateHandler(db)
+	
+	// Todo / 每日留言服务
+	todoHandler := handler.NewTodoHandler(db)
+	
+	// 个性化配置服务（作品、关于、联系、动态）
+	workHandler := handler.NewArtistWorkHandler(db)
+	aboutHandler := handler.NewArtistAboutHandler(db)
+	contactHandler := handler.NewArtistContactHandler(db)
+	momentHandler := handler.NewMomentHandler(db)
 
 	// 交付物服务（注入通知服务用于埋点）
 	deliverableService := service.NewDeliverableService(db, uploadService, notificationService)
@@ -203,7 +218,19 @@ func main() {
 		apiV1.GET("/site/home", siteConfigHandler.GetSiteHome)
 		
 		// ==================== SaaS 化：画师个人空间（公开）====================
+		apiV1.GET("/space/:slug/works", workHandler.GetPublicWorks)
+		apiV1.GET("/space/:slug/about", aboutHandler.GetPublicAbout)
+		apiV1.GET("/space/:slug/contact", contactHandler.GetPublicContact)
+		apiV1.GET("/space/:slug/moments", momentHandler.GetPublicMoments)
+		apiV1.GET("/space/:slug/moments/:id", momentHandler.GetPublicMoment)
+		apiV1.GET("/space/:slug/available-dates", availableDateHandler.GetPublicAvailableDates)
+		apiV1.GET("/space/:slug/workload", todoHandler.GetPublicWorkload)
+		apiV1.GET("/space/:slug/styles", todoHandler.GetPublicArtStyles)
+		apiV1.GET("/space/:slug/schedules", calendarHandler.GetPublicSchedules)
+		apiV1.GET("/space/:slug/notes", todoHandler.GetPublicMonthNotes)
 		apiV1.GET("/space/:slug", spaceHandler.GetSpaceBySlug)
+		
+		apiV1.GET("/public/notes", todoHandler.GetPublicDailyNote)
 		
 		// ==================== 需要认证的路由 ====================
 		authorized := apiV1.Group("/")
@@ -259,7 +286,46 @@ func main() {
 			authorized.GET("/admin/site-config", siteConfigHandler.GetFullSiteConfig)
 			
 			// 聊天相关
+			authorized.GET("/calendar", calendarHandler.GetCalendarEvents)
+			authorized.POST("/calendar", calendarHandler.CreateCalendarEvent)
+			authorized.DELETE("/calendar/:id", calendarHandler.DeleteCalendarEvent)
+			
+			authorized.GET("/todo/workload", todoHandler.GetWorkloadConfig)
+			authorized.PUT("/todo/workload", todoHandler.UpdateWorkloadConfig)
+			authorized.GET("/todo/styles", todoHandler.GetArtStyles)
+			authorized.POST("/todo/styles", todoHandler.CreateArtStyle)
+			authorized.PUT("/todo/styles/:id", todoHandler.UpdateArtStyle)
+			authorized.DELETE("/todo/styles/:id", todoHandler.DeleteArtStyle)
+			authorized.GET("/todo/notes", todoHandler.GetDailyNote)
+			authorized.PUT("/todo/notes", todoHandler.SaveDailyNote)
+			
+			authorized.GET("/user/available-dates", availableDateHandler.GetMyAvailableDates)
+			authorized.POST("/user/available-dates", availableDateHandler.AddAvailableDate)
+			authorized.POST("/user/available-dates/batch", availableDateHandler.BatchAddAvailableDates)
+			authorized.PUT("/user/available-dates/:date", availableDateHandler.UpdateAvailableDate)
+			authorized.DELETE("/user/available-dates/:date", availableDateHandler.DeleteAvailableDate)
+			
+			authorized.GET("/user/works", workHandler.GetMyWorks)
+			authorized.POST("/user/works", workHandler.CreateWork)
+			authorized.PUT("/user/works/:id", workHandler.UpdateWork)
+			authorized.DELETE("/user/works/:id", workHandler.DeleteWork)
+			authorized.PATCH("/user/works/:id/status", workHandler.ToggleWorkStatus)
+			
+			authorized.GET("/user/about", aboutHandler.GetMyAbout)
+			authorized.PUT("/user/about", aboutHandler.UpdateMyAbout)
+			
+			authorized.GET("/user/contact", contactHandler.GetMyContact)
+			authorized.PUT("/user/contact", contactHandler.UpdateMyContact)
+			
+			authorized.GET("/user/moments", momentHandler.GetMyMoments)
+			authorized.GET("/user/moments/:id", momentHandler.GetMyMoment)
+			authorized.POST("/user/moments", momentHandler.CreateMoment)
+			authorized.PUT("/user/moments/:id", momentHandler.UpdateMoment)
+			authorized.DELETE("/user/moments/:id", momentHandler.DeleteMoment)
+			
+			authorized.GET("/chat/threads", chatHandler.GetThreads)
 			authorized.POST("/chat/threads", chatHandler.CreateOrGetThread)
+			authorized.POST("/chat/threads/:id/clear", chatHandler.ClearHistory)
 			authorized.POST("/chat/messages", chatHandler.SendMessage)
 			authorized.GET("/chat/messages", chatHandler.GetMessages)
 			authorized.POST("/chat/read", chatHandler.MarkAsRead)
