@@ -51,6 +51,8 @@ func (h *AuthHandler) SendEmailCode(c *gin.Context) {
 			response.InternalError(c, "验证码生成失败，请稍后重试")
 		case strings.Contains(errMsg, "存储验证码"):
 			response.InternalError(c, "验证码保存失败，请稍后重试")
+		case strings.Contains(errMsg, "邮件服务未配置"):
+			response.InternalError(c, "邮件服务未配置，无法发送验证码")
 		default:
 			response.InternalError(c, "发送验证码失败，请稍后重试")
 		}
@@ -65,6 +67,60 @@ func (h *AuthHandler) SendEmailCode(c *gin.Context) {
 	}
 }
 
+// VerifyCode 校验验证码并登录
+// POST /api/v1/auth/verify-code
+// 逻辑：
+// 1. 校验验证码（一次性使用，校验成功后删除）
+// 2. 查询用户是否存在
+//    - 已存在：直接登录
+//    - 不存在：自动创建用户（密码为空），然后登录
+// 3. 返回 JWT Token
+func (h *AuthHandler) VerifyCode(c *gin.Context) {
+	var req dto.VerifyCodeRequest
+
+	// 绑定并验证请求参数
+	if err := c.ShouldBindJSON(&req); err != nil {
+		response.BadRequest(c, "请求参数错误: "+err.Error())
+		return
+	}
+
+	// 调用 Service 层处理验证码校验+登录
+	resp, err := h.authService.VerifyCode(&req)
+	if err != nil {
+		log.Printf("[VerifyCode] 错误: %v", err)
+
+		errMsg := err.Error()
+		switch {
+		case errMsg == "验证码已过期或不存在":
+			response.BadRequest(c, "验证码已过期，请重新获取")
+		case errMsg == "验证码错误":
+			response.BadRequest(c, "验证码错误，请重新输入")
+		case errMsg == "邮箱格式不正确":
+			response.BadRequest(c, errMsg)
+		case strings.Contains(errMsg, "黑名单"):
+			response.Error(c, 403, 403, errMsg)
+		case strings.Contains(errMsg, "风控检查"):
+			response.InternalError(c, "安全验证失败，请稍后重试")
+		case strings.Contains(errMsg, "查询用户"):
+			response.InternalError(c, "用户查询失败，请稍后重试")
+		case strings.Contains(errMsg, "创建用户"):
+			response.InternalError(c, "账户创建失败，请稍后重试")
+		case strings.Contains(errMsg, "生成 Token"):
+			response.InternalError(c, "登录凭证生成失败，请稍后重试")
+		default:
+			response.InternalError(c, "登录失败: "+errMsg)
+		}
+		return
+	}
+
+	// 根据是否新用户返回不同消息
+	if resp.IsNewUser {
+		response.SuccessWithMessage(c, "注册并登录成功", resp)
+	} else {
+		response.SuccessWithMessage(c, "登录成功", resp)
+	}
+}
+
 // LoginByCode 验证码快捷登录/自动注册
 // POST /api/v1/auth/login-by-code
 // 逻辑：
@@ -73,6 +129,7 @@ func (h *AuthHandler) SendEmailCode(c *gin.Context) {
 //    - 已存在：直接登录
 //    - 不存在：自动创建用户（密码为空），然后登录
 // 3. 返回 JWT Token
+// Deprecated: 请使用 /auth/verify-code 替代
 func (h *AuthHandler) LoginByCode(c *gin.Context) {
 	var req dto.LoginByCodeRequest
 

@@ -44,6 +44,34 @@ type LoginByCodeResponse struct {
 	Tokens TokenPair `json:"tokens"`
 }
 
+// ==================== 校验验证码并登录 ====================
+
+// VerifyCodeRequest 校验验证码请求
+// 用于 /auth/verify-code 端点
+// 校验成功后一次性消耗验证码并登录
+// 如果用户不存在则自动注册
+// 如果用户存在则直接登录
+// 返回 JWT Token 和用户信息
+// 请求参数：
+//   - email: 邮箱地址（必填）
+//   - code:  6位数字验证码（必填）
+type VerifyCodeRequest struct {
+	// 邮箱地址（必填）
+	Email string `json:"email" binding:"required,email,max=100"`
+	// 验证码（必填，6位数字）
+	Code string `json:"code" binding:"required,len=6,numeric"`
+}
+
+// VerifyCodeResponse 校验验证码响应
+type VerifyCodeResponse struct {
+	// 是否为新注册用户（首次登录自动创建账户）
+	IsNewUser bool `json:"is_new_user"`
+	// 用户信息
+	User UserInfo `json:"user"`
+	// JWT Token 对
+	Tokens TokenPair `json:"tokens"`
+}
+
 // ==================== 双模登录：密码登录 ====================
 
 // LoginByPasswordRequest 密码登录请求

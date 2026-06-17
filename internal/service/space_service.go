@@ -42,8 +42,8 @@ func (s *SpaceService) GetSpaceBySlug(slug string) (*dto.SpaceResponse, error) {
 		return nil, fmt.Errorf("查询失败: %w", err)
 	}
 	
-	// 检查是否是画师或管理员（普通客户没有个人空间）
-	if user.Role != models.UserRoleArtist && user.Role != models.UserRoleAdmin {
+	// 检查是否是画师（只有画师才有个人空间）
+	if user.Role != models.UserRoleArtist {
 		return nil, fmt.Errorf("该用户未开通画师空间")
 	}
 	

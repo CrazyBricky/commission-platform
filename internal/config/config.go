@@ -54,15 +54,11 @@ type RedisConfig struct {
 	DB       int
 }
 
-// EmailConfig 邮件服务器配置
+// EmailConfig Resend 邮件服务配置
 type EmailConfig struct {
-	SMTPHost     string // SMTP 服务器地址，如：smtp.qq.com
-	SMTPPort     int    // SMTP 端口，如：587
-	SMTPUser     string // 发件人邮箱
-	SMTPPassword string // 邮箱授权码
-	FromName     string // 发件人显示名称
-	FromEmail    string // 发件人邮箱地址
-	EnableTLS    bool   // 是否启用 TLS
+	APIKey    string // Resend API Key，如：re_xxxxxxxx
+	FromEmail string // 发件人邮箱，如：onboarding@resend.dev 或已验证域名
+	FromName  string // 发件人显示名称
 }
 
 // JWTConfig JWT 配置
@@ -107,13 +103,9 @@ func LoadConfig() *Config {
 			DB:       getEnvAsInt("REDIS_DB", 0),
 		},
 		Email: EmailConfig{
-			SMTPHost:     getEnv("SMTP_HOST", "smtp.qq.com"),
-			SMTPPort:     getEnvAsInt("SMTP_PORT", 587),
-			SMTPUser:     getEnv("SMTP_USER", ""),
-			SMTPPassword: getEnv("SMTP_PASSWORD", ""),
-			FromName:     getEnv("EMAIL_FROM_NAME", "约稿平台"),
-			FromEmail:    getEnv("EMAIL_FROM_ADDRESS", ""),
-			EnableTLS:    getEnvAsBool("EMAIL_ENABLE_TLS", true),
+			APIKey:    getEnv("RESEND_API_KEY", ""),
+			FromEmail: getEnv("RESEND_FROM_EMAIL", "onboarding@resend.dev"),
+			FromName:  getEnv("RESEND_FROM_NAME", "约稿平台"),
 		},
 		JWT: JWTConfig{
 			AccessSecret:  getEnv("JWT_ACCESS_SECRET", ""),

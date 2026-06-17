@@ -41,11 +41,6 @@ func NewAuthService(db *gorm.DB, rdb *redis.Client) *AuthService {
 	return &AuthService{db: db, rdb: rdb}
 }
 
-// InitEmailConfig 设置邮件配置（在 main.go 中调用）
-func InitEmailConfig(cfg *email.Config) {
-	email.SetConfig(cfg)
-}
-
 // ==================== 邮箱验证码 ====================
 
 // SendEmailCode 发送邮箱验证码
@@ -99,7 +94,13 @@ func (s *AuthService) SendEmailCode(req *dto.SendEmailCodeRequest) (*dto.SendEma
 	// 4. 设置冷却时间
 	s.rdb.Set(ctx, cooldownKey, "1", EmailCodeSendCooldown)
 
-	// 5. 发送真实邮件（异步）
+	// 5. 检查邮件服务是否已配置
+	emailCfg := email.GetConfig()
+	if emailCfg.APIKey == "" || emailCfg.FromEmail == "" {
+		return nil, fmt.Errorf("邮件服务未配置")
+	}
+
+	// 6. 发送真实邮件（异步）
 	go func(to, verificationCode string) {
 		if err := email.SendVerificationCode(to, verificationCode, 5); err != nil {
 			// 邮件发送失败不影响业务，记录日志即可
@@ -110,6 +111,29 @@ func (s *AuthService) SendEmailCode(req *dto.SendEmailCodeRequest) (*dto.SendEma
 	return &dto.SendEmailCodeResponse{
 		Sent:    true,
 		Message: "验证码已发送，请查收邮件",
+	}, nil
+}
+
+// VerifyCode 校验验证码并登录/自动注册（一次性使用）
+// - 验证邮箱验证码
+// - 如果用户不存在，自动创建新用户（密码为空，需后续设置）
+// - 如果用户存在，直接登录
+// - 下发 JWT Token
+// 该方法是 /verify-code 端点的实际实现。
+func (s *AuthService) VerifyCode(req *dto.VerifyCodeRequest) (*dto.VerifyCodeResponse, error) {
+	loginReq := &dto.LoginByCodeRequest{
+		Email: req.Email,
+		Code:  req.Code,
+	}
+	resp, err := s.LoginByCode(loginReq)
+	if err != nil {
+		return nil, err
+	}
+
+	return &dto.VerifyCodeResponse{
+		IsNewUser: resp.IsNewUser,
+		User:      resp.User,
+		Tokens:    resp.Tokens,
 	}, nil
 }
 
@@ -184,6 +208,7 @@ func (s *AuthService) LoginByCode(req *dto.LoginByCodeRequest) (*dto.LoginByCode
 				UID:      uid,
 				Email:    emailPtr,
 				Nickname: nickname,
+				Slug:     fmt.Sprintf("user_%d", uid), // 生成唯一 slug，避免唯一索引冲突
 				IsActive: true,
 				// CommissionOpen 默认 false，申请成为画师后才开放
 			}

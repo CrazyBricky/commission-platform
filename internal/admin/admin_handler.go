@@ -189,6 +189,36 @@ func (h *AdminHandler) RemoveFromBlacklist(c *gin.Context) {
 
 // ==================== 画师入驻申请管理 ====================
 
+// GetUsers 获取用户列表
+// GET /api/v1/admin/users
+func (h *AdminHandler) GetUsers(c *gin.Context) {
+	keyword := c.Query("keyword")
+	page, _ := strconv.Atoi(c.DefaultQuery("page", "1"))
+	pageSize, _ := strconv.Atoi(c.DefaultQuery("page_size", "20"))
+
+	resp, err := h.adminService.GetUsers(keyword, page, pageSize)
+	if err != nil {
+		log.Printf("[GetUsers] 错误: %v", err)
+		response.InternalError(c, "获取用户列表失败")
+		return
+	}
+
+	response.Success(c, resp)
+}
+
+// GetStats 获取管理后台统计数据
+// GET /api/v1/admin/stats
+func (h *AdminHandler) GetStats(c *gin.Context) {
+	resp, err := h.adminService.GetStats()
+	if err != nil {
+		log.Printf("[GetStats] 错误: %v", err)
+		response.InternalError(c, "获取统计数据失败")
+		return
+	}
+
+	response.Success(c, resp)
+}
+
 // GetArtistApplications 获取画师入驻申请列表
 // GET /api/v1/admin/artist-applications
 func (h *AdminHandler) GetArtistApplications(c *gin.Context) {

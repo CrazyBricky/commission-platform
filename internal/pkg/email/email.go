@@ -7,31 +7,23 @@ import (
 	"log"
 	"time"
 
-	"gopkg.in/gomail.v2"
+	"github.com/resend/resend-go/v2"
 )
 
-// Config 邮件服务器配置
+// Config Resend 邮件服务配置
 type Config struct {
-	SMTPHost     string        // SMTP 服务器地址
-	SMTPPort     int           // SMTP 端口（通常是 25, 465, 587）
-	SMTPUser     string        // 发件人邮箱
-	SMTPPassword string        // 授权码/密码
-	FromName     string        // 发件人显示名称
-	FromEmail    string        // 发件人邮箱地址
-	EnableTLS    bool          // 是否启用 TLS
-	Timeout      time.Duration // 发送超时时间
+	APIKey    string        // Resend API Key (re_xxxxxxxx)
+	FromEmail string        // 发件人邮箱，如 onboarding@resend.dev 或已验证域名
+	FromName  string        // 发件人显示名称
+	Timeout   time.Duration // 发送超时时间
 }
 
-// DefaultConfig 默认邮件配置（生产环境应从环境变量读取）
+// DefaultConfig 默认邮件配置（仅用于本地开发占位，生产环境应从环境变量读取）
 var DefaultConfig = &Config{
-	SMTPHost:     "smtp.qq.com",      // 示例：QQ 邮箱
-	SMTPPort:     587,                // 587 端口使用 STARTTLS
-	SMTPUser:     "your_email@qq.com",
-	SMTPPassword: "your_auth_code",   // 邮箱授权码，不是登录密码
-	FromName:     "约稿平台",
-	FromEmail:    "your_email@qq.com",
-	EnableTLS:    true,
-	Timeout:      10 * time.Second,
+	APIKey:    "",
+	FromEmail: "onboarding@resend.dev",
+	FromName:  "约稿平台",
+	Timeout:   10 * time.Second,
 }
 
 // globalConfig 全局邮件配置
@@ -40,7 +32,7 @@ var globalConfig *Config
 // SetConfig 设置邮件配置
 func SetConfig(cfg *Config) {
 	globalConfig = cfg
-	log.Printf("📧 邮件配置已初始化: %s:%d", cfg.SMTPHost, cfg.SMTPPort)
+	log.Printf("📧 Resend 邮件配置已初始化，发件人: %s", cfg.FromEmail)
 }
 
 // GetConfig 获取邮件配置
@@ -51,56 +43,62 @@ func GetConfig() *Config {
 	return globalConfig
 }
 
+// newClient 创建带超时上下文的 Resend 客户端
+func newClient() *resend.Client {
+	cfg := GetConfig()
+	return resend.NewClient(cfg.APIKey)
+}
+
+// formatFrom 格式化发件人名称+地址
+func formatFrom() string {
+	cfg := GetConfig()
+	if cfg.FromName == "" {
+		return cfg.FromEmail
+	}
+	return fmt.Sprintf("%s <%s>", cfg.FromName, cfg.FromEmail)
+}
+
 // SendEmail 发送纯文本邮件
 func SendEmail(to, subject, body string) error {
-	return SendEmailWithHTML(to, subject, body, false)
+	return sendEmail(to, subject, body, false)
 }
 
 // SendHTMLEmail 发送 HTML 邮件
 func SendHTMLEmail(to, subject, htmlBody string) error {
-	return SendEmailWithHTML(to, subject, htmlBody, true)
+	return sendEmail(to, subject, htmlBody, true)
 }
 
-// SendEmailWithHTML 发送邮件（可指定是否为 HTML）
-func SendEmailWithHTML(to, subject, body string, isHTML bool) error {
+// sendEmail 底层发送邮件（可指定是否为 HTML）
+func sendEmail(to, subject, body string, isHTML bool) error {
 	cfg := GetConfig()
 
-	m := gomail.NewMessage()
-	
-	// 设置发件人
-	m.SetHeader("From", m.FormatAddress(cfg.FromEmail, cfg.FromName))
-	
-	// 设置收件人
-	m.SetHeader("To", to)
-	
-	// 设置主题
-	m.SetHeader("Subject", subject)
-	
-	// 设置正文
+	if cfg.APIKey == "" {
+		return fmt.Errorf("Resend API Key 未配置")
+	}
+	if cfg.FromEmail == "" {
+		return fmt.Errorf("发件人邮箱未配置")
+	}
+
+	client := newClient()
+	params := &resend.SendEmailRequest{
+		From:    formatFrom(),
+		To:      []string{to},
+		Subject: subject,
+		Text:    "",
+		Html:    "",
+	}
 	if isHTML {
-		m.SetBody("text/html", body)
+		params.Html = body
 	} else {
-		m.SetBody("text/plain", body)
+		params.Text = body
 	}
 
-	// 创建 dialer
-	d := gomail.NewDialer(cfg.SMTPHost, cfg.SMTPPort, cfg.SMTPUser, cfg.SMTPPassword)
-	
-	// 配置 TLS
-	// 587 端口使用 STARTTLS (SSL=false)
-	// 465 端口使用 SSL/TLS (SSL=true)
-	if cfg.SMTPPort == 465 {
-		d.SSL = true
-	} else {
-		d.SSL = false
-	}
-
-	// 发送邮件
-	if err := d.DialAndSend(m); err != nil {
+	sent, err := client.Emails.Send(params)
+	if err != nil {
 		return fmt.Errorf("邮件发送失败: %w", err)
 	}
 
-	log.Printf("📧 邮件已发送至: %s, 主题: %s", to, subject)
+	log.Printf("📧 邮件已发送至: %s, 主题: %s, Resend ID: %s", to, subject, sent.Id)
 	return nil
 }
 
@@ -164,7 +162,7 @@ func SendVerificationCode(to, code string, expiryMinutes int) error {
 // SendOrderReminder 发送订单提醒邮件
 func SendOrderReminder(to, orderNo, status, reminderType string) error {
 	subject := fmt.Sprintf("约稿平台 - 订单 %s 提醒", orderNo)
-	
+
 	body := fmt.Sprintf(`
 您好，
 
@@ -185,24 +183,20 @@ func SendOrderReminder(to, orderNo, status, reminderType string) error {
 	return SendEmail(to, subject, body)
 }
 
-// TestConnection 测试邮件服务器连接
+// TestConnection 测试 Resend API 连接
 func TestConnection() error {
 	cfg := GetConfig()
-	
-	d := gomail.NewDialer(cfg.SMTPHost, cfg.SMTPPort, cfg.SMTPUser, cfg.SMTPPassword)
-	
-	if cfg.SMTPPort == 465 {
-		d.SSL = true
-	} else {
-		d.SSL = false
+	if cfg.APIKey == "" {
+		return fmt.Errorf("Resend API Key 未配置")
 	}
-	
-	conn, err := d.Dial()
+
+	client := newClient()
+	// 调用 Domains.List 做连通性探测
+	_, err := client.Domains.List()
 	if err != nil {
-		return fmt.Errorf("邮件服务器连接测试失败: %w", err)
+		return fmt.Errorf("Resend API 连接测试失败: %w", err)
 	}
-	defer conn.Close()
-	
-	log.Println("✅ 邮件服务器连接测试通过")
+
+	log.Println("✅ Resend API 连接测试通过")
 	return nil
 }

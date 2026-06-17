@@ -489,6 +489,7 @@ func (s *MeService) createUserFromQQ(qqInfo *dto.QQUserInfo) (*models.User, erro
 		UID:       uid,
 		Role:      models.UserRoleClient,
 		Nickname:  nickname,
+		Slug:      fmt.Sprintf("user_%d", uid),
 		AvatarURL: qqInfo.Avatar,
 		QQOpenID:  &qqInfo.OpenID,
 		IsActive:  true,

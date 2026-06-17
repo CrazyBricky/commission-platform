@@ -173,6 +173,96 @@ func (s *AdminService) CheckBlacklist(blacklistType models.BlacklistType, value 
 	return &blacklist, nil // 在黑名单中
 }
 
+// ==================== 用户列表管理 ====================
+
+// GetUsers 获取用户列表（支持搜索）
+func (s *AdminService) GetUsers(keyword string, page, pageSize int) (*GetUsersResponse, error) {
+	if page <= 0 {
+		page = 1
+	}
+	if pageSize <= 0 || pageSize > 100 {
+		pageSize = 20
+	}
+
+	query := s.db.Model(&models.User{})
+
+	// 搜索条件：按 UID 精确匹配或昵称模糊搜索
+	if keyword != "" {
+		query = query.Where("uid = ? OR nickname LIKE ?", keyword, "%"+keyword+"%")
+	}
+
+	var total int64
+	if err := query.Count(&total).Error; err != nil {
+		return nil, fmt.Errorf("查询用户总数失败: %w", err)
+	}
+
+	var users []models.User
+	offset := (page - 1) * pageSize
+	if err := query.Order("created_at DESC").Offset(offset).Limit(pageSize).Find(&users).Error; err != nil {
+		return nil, fmt.Errorf("查询用户列表失败: %w", err)
+	}
+
+	items := make([]AdminUserItem, 0, len(users))
+	for _, user := range users {
+		email := ""
+		if user.Email != nil {
+			email = *user.Email
+		}
+		items = append(items, AdminUserItem{
+			UID:          user.UID,
+			Nickname:     user.Nickname,
+			Email:        email,
+			Role:         string(user.Role),
+			ArtistStatus: string(user.ArtistStatus),
+			CreatedAt:    user.CreatedAt.Format(time.RFC3339),
+		})
+	}
+
+	totalPages := int(total) / pageSize
+	if int(total)%pageSize > 0 {
+		totalPages++
+	}
+
+	return &GetUsersResponse{
+		List: items,
+		Pagination: dto.PaginationInfo{
+			Total:      total,
+			Page:       page,
+			PageSize:   pageSize,
+			TotalPages: totalPages,
+		},
+	}, nil
+}
+
+// GetStats 获取管理后台统计数据
+func (s *AdminService) GetStats() (*AdminStatsResponse, error) {
+	var totalUsers, clientUsers, artistUsers, adminUsers, pendingApplications int64
+
+	if err := s.db.Model(&models.User{}).Count(&totalUsers).Error; err != nil {
+		return nil, fmt.Errorf("统计总用户失败: %w", err)
+	}
+	if err := s.db.Model(&models.User{}).Where("role = ?", models.UserRoleClient).Count(&clientUsers).Error; err != nil {
+		return nil, fmt.Errorf("统计普通用户失败: %w", err)
+	}
+	if err := s.db.Model(&models.User{}).Where("role = ?", models.UserRoleArtist).Count(&artistUsers).Error; err != nil {
+		return nil, fmt.Errorf("统计画师失败: %w", err)
+	}
+	if err := s.db.Model(&models.User{}).Where("role = ?", models.UserRoleAdmin).Count(&adminUsers).Error; err != nil {
+		return nil, fmt.Errorf("统计管理员失败: %w", err)
+	}
+	if err := s.db.Model(&models.User{}).Where("artist_status = ?", models.ArtistStatusPending).Count(&pendingApplications).Error; err != nil {
+		return nil, fmt.Errorf("统计待审核申请失败: %w", err)
+	}
+
+	return &AdminStatsResponse{
+		TotalUsers:          totalUsers,
+		ClientUsers:         clientUsers,
+		ArtistUsers:         artistUsers,
+		AdminUsers:          adminUsers,
+		PendingApplications: pendingApplications,
+	}, nil
+}
+
 // ==================== 画师入驻申请管理 ====================
 
 // GetArtistApplications 获取画师入驻申请列表
