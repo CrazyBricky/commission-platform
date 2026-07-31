@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"math/big"
-	mRand "math/rand"
 	"strconv"
 	"strings"
 	"time"
@@ -28,7 +27,33 @@ const (
 	EmailCodeExpiry = 5 * time.Minute
 	// EmailCodeSendCooldown 发送验证码的冷却时间（60秒）
 	EmailCodeSendCooldown = 60 * time.Second
+	// EmailCodeMaxAttempts 单个验证码最多允许的错误尝试次数
+	EmailCodeMaxAttempts = 5
+	// RefreshTokenUsedKeyPrefix 已消费 Refresh Token 的 Redis Key 前缀
+	RefreshTokenUsedKeyPrefix = "refresh_token:used:"
+	// userUIDGenerationAttempts UID 随机碰撞时的最大重试次数
+	userUIDGenerationAttempts = 32
 )
+
+var consumeEmailCodeScript = redis.NewScript(`
+local stored_code = redis.call("GET", KEYS[1])
+if not stored_code then
+  return 0
+end
+if stored_code == ARGV[1] then
+  redis.call("DEL", KEYS[1], KEYS[2])
+  return 1
+end
+local attempts = redis.call("INCR", KEYS[2])
+if attempts == 1 then
+  redis.call("PEXPIRE", KEYS[2], ARGV[2])
+end
+if attempts >= tonumber(ARGV[3]) then
+  redis.call("DEL", KEYS[1], KEYS[2])
+  return -2
+end
+return -1
+`)
 
 // AuthService 认证服务
 type AuthService struct {
@@ -41,110 +66,156 @@ func NewAuthService(db *gorm.DB, rdb *redis.Client) *AuthService {
 	return &AuthService{db: db, rdb: rdb}
 }
 
-// InitEmailConfig 设置邮件配置（在 main.go 中调用）
-func InitEmailConfig(cfg *email.Config) {
-	email.SetConfig(cfg)
-}
-
 // ==================== 邮箱验证码 ====================
 
 // SendEmailCode 发送邮箱验证码
 func (s *AuthService) SendEmailCode(req *dto.SendEmailCodeRequest) (*dto.SendEmailCodeResponse, error) {
-	ctx := context.Background()
-	recipientEmail := req.Email
-
-	// 0. 黑名单风控检查
-	var blacklist models.Blacklist
-	if err := s.db.Where("type = ? AND value = ?", models.BlacklistTypeEmail, recipientEmail).First(&blacklist).Error; err == nil {
-		// 在黑名单中
-		return nil, fmt.Errorf("抱歉，该账号存在违规行为，已被平台限制注册/登录")
-	} else if !errors.Is(err, gorm.ErrRecordNotFound) {
-		// 查询出错
-		return nil, fmt.Errorf("风控检查失败: %w", err)
+	// 🔥 检查 Redis 是否可用
+	if s.rdb == nil {
+		return nil, fmt.Errorf("验证码服务暂不可用（Redis 未连接）")
 	}
 
-	// 1. 检查发送冷却时间
+	ctx := context.Background()
+	recipientEmail := strings.ToLower(strings.TrimSpace(req.Email))
+
+	// 0. 黑名单风控检查
+	if err := s.ensureNotBlacklisted(models.BlacklistTypeEmail, recipientEmail); err != nil {
+		return nil, err
+	}
+
+	// 1. 原子占用发送冷却时间，避免并发请求绕过频率限制。
 	cooldownKey := fmt.Sprintf("%s:cooldown:%s", EmailCodeKeyPrefix, recipientEmail)
-	exists, err := s.rdb.Exists(ctx, cooldownKey).Result()
+	acquired, err := s.rdb.SetNX(ctx, cooldownKey, "1", EmailCodeSendCooldown).Result()
 	if err != nil {
 		return nil, fmt.Errorf("Redis 操作失败: %w", err)
 	}
-	if exists > 0 {
-		// 获取剩余过期时间
+	if !acquired {
 		ttl, _ := s.rdb.TTL(ctx, cooldownKey).Result()
+		retryAfter := max(1, int(ttl.Seconds()))
 		return &dto.SendEmailCodeResponse{
 			Sent:       false,
 			Message:    "发送过于频繁，请稍后再试",
-			RetryAfter: int(ttl.Seconds()),
+			RetryAfter: retryAfter,
 		}, nil
+	}
+	rollbackCooldown := func() {
+		if err := s.rdb.Del(ctx, cooldownKey).Err(); err != nil {
+			fmt.Printf("清理验证码冷却状态失败: %v\n", err)
+		}
 	}
 
 	// 2. 生成 6 位随机验证码
 	code, err := generateRandomCode(6)
 	if err != nil {
+		rollbackCooldown()
 		return nil, fmt.Errorf("生成验证码失败: %w", err)
 	}
 
 	// 3. 存入 Redis（5分钟过期）
 	codeKey := fmt.Sprintf("%s%s", EmailCodeKeyPrefix, recipientEmail)
-	if err := s.rdb.Set(ctx, codeKey, code, EmailCodeExpiry).Err(); err != nil {
+	attemptsKey := fmt.Sprintf("%sattempts:%s", EmailCodeKeyPrefix, recipientEmail)
+	if _, err := s.rdb.TxPipelined(ctx, func(pipe redis.Pipeliner) error {
+		pipe.Set(ctx, codeKey, code, EmailCodeExpiry)
+		pipe.Del(ctx, attemptsKey)
+		return nil
+	}); err != nil {
+		rollbackCooldown()
 		return nil, fmt.Errorf("存储验证码失败: %w", err)
 	}
 
-	// 4. 设置冷却时间
-	s.rdb.Set(ctx, cooldownKey, "1", EmailCodeSendCooldown)
+	// 4. 检查邮件服务是否已配置（console 模式仅写日志，无需配置）
+	emailCfg := email.GetConfig()
+	if !email.IsConsoleMode() && (emailCfg.APIKey == "" || emailCfg.FromEmail == "") {
+		rollbackCooldown()
+		return nil, fmt.Errorf("邮件服务未配置")
+	}
 
-	// 5. 发送真实邮件（异步）
-	go func(to, verificationCode string) {
-		if err := email.SendVerificationCode(to, verificationCode, 5); err != nil {
-			// 邮件发送失败不影响业务，记录日志即可
-			fmt.Printf("❌ 邮件发送失败: %v\n", err)
+	// 5. 同步发送，必须确认邮件已送出后才能向客户端报告成功。
+	if err := email.SendVerificationCode(recipientEmail, code, int(EmailCodeExpiry.Minutes())); err != nil {
+		if deleteErr := s.rdb.Del(ctx, codeKey, cooldownKey).Err(); deleteErr != nil {
+			fmt.Printf("清理发送失败的验证码状态失败: %v\n", deleteErr)
 		}
-	}(recipientEmail, code)
+		return nil, fmt.Errorf("发送验证码邮件失败: %w", err)
+	}
 
-	return &dto.SendEmailCodeResponse{
+	resp := &dto.SendEmailCodeResponse{
 		Sent:    true,
 		Message: "验证码已发送，请查收邮件",
+	}
+	if email.IsConsoleMode() {
+		resp.Message = "开发模式验证码已生成"
+		resp.DebugCode = code
+	}
+	return resp, nil
+}
+
+// VerifyCode 校验验证码并登录/自动注册（一次性使用）
+// - 验证邮箱验证码
+// - 如果用户不存在，自动创建新用户（密码为空，需后续设置）
+// - 如果用户存在，直接登录
+// - 下发 JWT Token
+// 该方法是 /verify-code 端点的实际实现。
+func (s *AuthService) VerifyCode(req *dto.VerifyCodeRequest) (*dto.VerifyCodeResponse, error) {
+	loginReq := &dto.LoginByCodeRequest{
+		Email: req.Email,
+		Code:  req.Code,
+	}
+	resp, err := s.LoginByCode(loginReq)
+	if err != nil {
+		return nil, err
+	}
+
+	return &dto.VerifyCodeResponse{
+		IsNewUser: resp.IsNewUser,
+		User:      resp.User,
+		Tokens:    resp.Tokens,
 	}, nil
 }
 
-// ==================== 注册或登录 ====================
+// ==================== 双模登录：验证码登录/自动注册 ====================
 
-// RegisterOrLogin 注册或登录
+// LoginByCode 验证码快捷登录/自动注册
 // - 验证邮箱验证码
-// - 如果用户不存在，创建新用户（默认角色 CLIENT，普通用户）
+// - 如果用户不存在，自动创建新用户（密码为空，需后续设置）
 // - 如果用户存在，直接登录
 // - 下发 JWT Token
-func (s *AuthService) RegisterOrLogin(req *dto.RegisterOrLoginRequest) (*dto.RegisterOrLoginResponse, error) {
+func (s *AuthService) LoginByCode(req *dto.LoginByCodeRequest) (*dto.LoginByCodeResponse, error) {
+	// 🔥 检查 Redis 是否可用
+	if s.rdb == nil {
+		return nil, fmt.Errorf("验证码服务暂不可用（Redis 未连接）")
+	}
+
 	ctx := context.Background()
-	email := req.Email
+	email := strings.ToLower(strings.TrimSpace(req.Email))
 	code := req.Code
 
 	// 0. 黑名单风控检查
-	var blacklist models.Blacklist
-	if err := s.db.Where("type = ? AND value = ?", models.BlacklistTypeEmail, email).First(&blacklist).Error; err == nil {
-		// 在黑名单中
-		return nil, fmt.Errorf("抱歉，该账号存在违规行为，已被平台限制注册/登录")
-	} else if !errors.Is(err, gorm.ErrRecordNotFound) {
-		// 查询出错
-		return nil, fmt.Errorf("风控检查失败: %w", err)
+	if err := s.ensureNotBlacklisted(models.BlacklistTypeEmail, email); err != nil {
+		return nil, err
 	}
 
-	// 1. 验证验证码
+	// 1. 原子校验并消费验证码，防止并发登录重复使用同一个验证码。
 	codeKey := fmt.Sprintf("%s%s", EmailCodeKeyPrefix, email)
-	storedCode, err := s.rdb.Get(ctx, codeKey).Result()
-	if err == redis.Nil {
-		return nil, fmt.Errorf("验证码已过期或不存在")
-	}
+	attemptsKey := fmt.Sprintf("%sattempts:%s", EmailCodeKeyPrefix, email)
+	verificationResult, err := consumeEmailCodeScript.Run(
+		ctx,
+		s.rdb,
+		[]string{codeKey, attemptsKey},
+		code,
+		EmailCodeExpiry.Milliseconds(),
+		EmailCodeMaxAttempts,
+	).Int()
 	if err != nil {
 		return nil, fmt.Errorf("验证验证码失败: %w", err)
 	}
-	if storedCode != code {
+	switch verificationResult {
+	case 0:
+		return nil, fmt.Errorf("验证码已过期或不存在")
+	case -1:
 		return nil, fmt.Errorf("验证码错误")
+	case -2:
+		return nil, fmt.Errorf("验证码错误次数过多，请重新获取")
 	}
-
-	// 验证成功，删除验证码（一次性使用）
-	s.rdb.Del(ctx, codeKey)
 
 	// 2. 查询用户是否存在
 	var user models.User
@@ -158,7 +229,10 @@ func (s *AuthService) RegisterOrLogin(req *dto.RegisterOrLoginRequest) (*dto.Reg
 			isNewUser = true
 
 			// 生成唯一的UID（日期+随机数格式：YYMMDDxxxx）
-			uid := generateUserUID(s.db)
+			uid, uidErr := generateUserUID(s.db)
+			if uidErr != nil {
+				return nil, fmt.Errorf("生成用户 UID 失败: %w", uidErr)
+			}
 
 			// 如果没有提供昵称，生成默认昵称（用户_ + UID后四位）
 			nickname := req.Nickname
@@ -174,6 +248,7 @@ func (s *AuthService) RegisterOrLogin(req *dto.RegisterOrLoginRequest) (*dto.Reg
 				UID:      uid,
 				Email:    emailPtr,
 				Nickname: nickname,
+				Slug:     fmt.Sprintf("user_%d", uid), // 生成唯一 slug，避免唯一索引冲突
 				IsActive: true,
 				// CommissionOpen 默认 false，申请成为画师后才开放
 			}
@@ -184,6 +259,9 @@ func (s *AuthService) RegisterOrLogin(req *dto.RegisterOrLoginRequest) (*dto.Reg
 		} else {
 			return nil, fmt.Errorf("查询用户失败: %w", err)
 		}
+	}
+	if !isNewUser && !user.IsActive {
+		return nil, fmt.Errorf("用户已被停用")
 	}
 
 	// 3. 更新最后登录时间
@@ -203,7 +281,7 @@ func (s *AuthService) RegisterOrLogin(req *dto.RegisterOrLoginRequest) (*dto.Reg
 		emailStr = *user.Email
 	}
 
-	resp := &dto.RegisterOrLoginResponse{
+	resp := &dto.LoginByCodeResponse{
 		IsNewUser: isNewUser,
 		User: dto.UserInfo{
 			// 注意：对外绝不暴露底层自增ID，只返回UID
@@ -223,10 +301,44 @@ func (s *AuthService) RegisterOrLogin(req *dto.RegisterOrLoginRequest) (*dto.Reg
 	return resp, nil
 }
 
+// RegisterOrLogin 注册或登录（已废弃，保留兼容）
+// Deprecated: 使用 LoginByCode 替代
+func (s *AuthService) RegisterOrLogin(req *dto.RegisterOrLoginRequest) (*dto.RegisterOrLoginResponse, error) {
+	resp, err := s.LoginByCode((*dto.LoginByCodeRequest)(req))
+	if err != nil {
+		return nil, err
+	}
+	return (*dto.RegisterOrLoginResponse)(resp), nil
+}
+
 // RefreshToken 刷新 Token
 func (s *AuthService) RefreshToken(req *dto.RefreshTokenRequest) (*dto.RefreshTokenResponse, error) {
-	// 调用 JWT 工具刷新 Token
-	tokenPair, err := jwt.RefreshToken(req.RefreshToken, nil)
+	claims, err := jwt.ParseRefreshToken(req.RefreshToken, nil)
+	if err != nil {
+		return nil, err
+	}
+	if claims.ID == "" || claims.ExpiresAt == nil {
+		return nil, fmt.Errorf("refresh token 缺少必要标识")
+	}
+	var user models.User
+	if err := s.db.Where("uid = ? AND is_active = ?", claims.UserID, true).First(&user).Error; err != nil {
+		return nil, fmt.Errorf("用户不存在或已被停用")
+	}
+
+	remainingLifetime := time.Until(claims.ExpiresAt.Time)
+	if remainingLifetime <= 0 {
+		return nil, fmt.Errorf("refresh token 已过期")
+	}
+	usedKey := RefreshTokenUsedKeyPrefix + claims.ID
+	consumed, err := s.rdb.SetNX(context.Background(), usedKey, "1", remainingLifetime).Result()
+	if err != nil {
+		return nil, fmt.Errorf("校验 refresh token 状态失败: %w", err)
+	}
+	if !consumed {
+		return nil, fmt.Errorf("refresh token 已使用")
+	}
+
+	tokenPair, err := jwt.GenerateTokenPair(user.UID, user.Role, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -270,37 +382,37 @@ func generateUserNickname(uid int64) string {
 // generateUserUID 生成带有日期规律的高级UID
 // 格式：YYMMDD (6位日期) + 4位随机数 = 10位数字
 // 例如：2026年3月12日注册，生成的UID可能是 2603125678
-func generateUserUID(db *gorm.DB) int64 {
-	for {
+func generateUserUID(db *gorm.DB) (int64, error) {
+	for range userUIDGenerationAttempts {
 		// 1. 获取当前时间的 YYMMDD 格式（6位）
 		datePrefix := time.Now().Format("060102") // 例如：260312
 
 		// 2. 生成 1000~9999 之间的随机数（4位）
-		randomSuffix := mRand.Intn(9000) + 1000 // 1000~9999
+		randomValue, err := cRand.Int(cRand.Reader, big.NewInt(9000))
+		if err != nil {
+			return 0, fmt.Errorf("生成安全随机数失败: %w", err)
+		}
+		randomSuffix := randomValue.Int64() + 1000
 
 		// 3. 拼接成完整UID字符串并转换为int64
 		uidStr := fmt.Sprintf("%s%d", datePrefix, randomSuffix)
-		uid := int64(0)
-		fmt.Sscanf(uidStr, "%d", &uid)
+		uid, err := strconv.ParseInt(uidStr, 10, 64)
+		if err != nil {
+			return 0, fmt.Errorf("解析 UID 失败: %w", err)
+		}
 
 		// 4. 防撞查询：检查数据库是否已存在该UID
 		var existingUser models.User
-		err := db.Where("uid = ?", uid).First(&existingUser).Error
+		err = db.Where("uid = ?", uid).First(&existingUser).Error
 
 		if err != nil {
-			// 查询出错或记录不存在（gorm.ErrRecordNotFound）
 			if errors.Is(err, gorm.ErrRecordNotFound) {
-				// UID可用，直接返回
-				return uid
+				return uid, nil
 			}
-			// 其他数据库错误，记录日志但继续尝试生成
-			fmt.Printf("查询UID是否存在时出错: %v，重新生成...\n", err)
-			continue
+			return 0, fmt.Errorf("查询 UID 是否存在失败: %w", err)
 		}
-
-		// UID已存在，继续循环重新生成
-		fmt.Printf("UID %d 已存在，重新生成...\n", uid)
 	}
+	return 0, fmt.Errorf("连续 %d 次生成的 UID 均已存在", userUIDGenerationAttempts)
 }
 
 // ParseUserContactInfo 解析用户联系方式（从JSON字符串）
@@ -345,43 +457,63 @@ func (s *AuthService) SetPassword(userUID int64, req *dto.SetPasswordRequest) er
 	return nil
 }
 
-// ==================== 密码登录 ====================
+// ==================== 双模登录：密码登录 ====================
 
-// PasswordLogin 多维账号密码登录
-// 支持：邮箱/UID/QQ号 + 密码
-func (s *AuthService) PasswordLogin(req *dto.PasswordLoginRequest) (*dto.PasswordLoginResponse, error) {
-	// 1. 根据账号类型查找用户
-	user, err := s.findUserByAccount(req.Account)
-	if err != nil {
-		return nil, err
+// LoginByPassword 邮箱密码登录
+// - 验证邮箱格式
+// - 查询用户并比对密码哈希
+// - 成功则返回 JWT Token
+func (s *AuthService) LoginByPassword(req *dto.LoginByPasswordRequest) (*dto.LoginByPasswordResponse, error) {
+	email := strings.ToLower(strings.TrimSpace(req.Email))
+	password := req.Password
+
+	// 0. 黑名单风控检查
+	var blacklist models.Blacklist
+	if err := s.db.Where("type = ? AND value = ?", models.BlacklistTypeEmail, email).First(&blacklist).Error; err == nil {
+		return nil, fmt.Errorf("抱歉，该账号存在违规行为，已被平台限制登录")
+	} else if !errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, fmt.Errorf("风控检查失败: %w", err)
 	}
 
-	// 2. 校验密码
+	// 1. 查询用户
+	var user models.User
+	if err := s.db.Where("email = ?", email).First(&user).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, fmt.Errorf("用户不存在")
+		}
+		return nil, fmt.Errorf("查询用户失败: %w", err)
+	}
+	if !user.IsActive {
+		return nil, fmt.Errorf("用户已被停用")
+	}
+
+	// 2. 检查密码是否为空
 	if user.PasswordHash == "" {
-		return nil, fmt.Errorf("用户未设置密码，请使用验证码登录")
+		return nil, fmt.Errorf("密码为空")
 	}
 
-	if err := bcrypt.CompareHashAndPassword([]byte(user.PasswordHash), []byte(req.Password)); err != nil {
+	// 3. 校验密码
+	if err := bcrypt.CompareHashAndPassword([]byte(user.PasswordHash), []byte(password)); err != nil {
 		return nil, fmt.Errorf("密码错误")
 	}
 
-	// 3. 更新最后登录时间
+	// 4. 更新最后登录时间
 	now := time.Now()
 	s.db.Model(&user).Update("last_login_at", &now)
 
-	// 4. 生成 JWT Token 对
+	// 5. 生成 JWT Token 对
 	tokenPair, err := jwt.GenerateTokenPair(user.UID, user.Role, nil)
 	if err != nil {
 		return nil, fmt.Errorf("生成 Token 失败: %w", err)
 	}
 
-	// 5. 组装响应
+	// 6. 组装响应
 	emailStr := ""
 	if user.Email != nil {
 		emailStr = *user.Email
 	}
 
-	resp := &dto.PasswordLoginResponse{
+	return &dto.LoginByPasswordResponse{
 		User: dto.UserInfo{
 			UID:       user.UID,
 			Email:     emailStr,
@@ -394,58 +526,18 @@ func (s *AuthService) PasswordLogin(req *dto.PasswordLoginRequest) (*dto.Passwor
 			RefreshToken: tokenPair.RefreshToken,
 			ExpiresIn:    tokenPair.ExpiresIn,
 		},
-	}
-
-	return resp, nil
+	}, nil
 }
 
-// findUserByAccount 根据账号查找用户
-// 支持：邮箱、10位UID、QQ号
-func (s *AuthService) findUserByAccount(account string) (*models.User, error) {
-	var user models.User
-
-	// 情况1：包含 @，按邮箱查找
-	if strings.Contains(account, "@") {
-		if err := s.db.Where("email = ?", &account).First(&user).Error; err != nil {
-			if errors.Is(err, gorm.ErrRecordNotFound) {
-				return nil, fmt.Errorf("用户不存在")
-			}
-			return nil, fmt.Errorf("查询用户失败: %w", err)
-		}
-		return &user, nil
+func (s *AuthService) ensureNotBlacklisted(blacklistType models.BlacklistType, value string) error {
+	if value == "" {
+		return nil
 	}
-
-	// 情况2：10位纯数字，尝试按UID查找
-	if len(account) == 10 {
-		if uid, err := strconv.ParseInt(account, 10, 64); err == nil {
-			if err := s.db.Where("uid = ?", uid).First(&user).Error; err != nil {
-				if errors.Is(err, gorm.ErrRecordNotFound) {
-					// UID 不存在，继续尝试作为 QQ 号查找
-					return s.findUserByQQ(account)
-				}
-				return nil, fmt.Errorf("查询用户失败: %w", err)
-			}
-			return &user, nil
-		}
+	var blacklist models.Blacklist
+	if err := s.db.Where("type = ? AND value = ?", blacklistType, value).First(&blacklist).Error; err == nil {
+		return fmt.Errorf("抱歉，该账号存在违规行为，已被平台限制注册/登录")
+	} else if !errors.Is(err, gorm.ErrRecordNotFound) {
+		return fmt.Errorf("风控检查失败: %w", err)
 	}
-
-	// 情况3：假设是 QQ 号，在 contact_info JSON 中查找
-	return s.findUserByQQ(account)
-}
-
-// findUserByQQ 通过 QQ 号查找用户
-// 使用 MySQL JSON 查询语法
-func (s *AuthService) findUserByQQ(qq string) (*models.User, error) {
-	var user models.User
-
-	// 使用 MySQL 的 JSON_EXTRACT 函数查询
-	// GORM 支持原生 SQL 查询 JSON 字段
-	if err := s.db.Where("JSON_EXTRACT(contact_info, '$.qq') = ?", qq).First(&user).Error; err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return nil, fmt.Errorf("用户不存在")
-		}
-		return nil, fmt.Errorf("查询用户失败: %w", err)
-	}
-
-	return &user, nil
+	return nil
 }

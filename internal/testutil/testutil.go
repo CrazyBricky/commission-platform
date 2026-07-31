@@ -21,7 +21,7 @@ import (
 func SetupTestDB(t *testing.T) *gorm.DB {
 	// 使用随机数创建唯一的数据库文件名
 	dbName := fmt.Sprintf("file:test_%d_%d?mode=memory&cache=private", time.Now().UnixNano(), time.Now().Unix())
-	
+
 	db, err := gorm.Open(sqlite.Open(dbName), &gorm.Config{})
 	if err != nil {
 		t.Fatalf("failed to open test database: %v", err)
@@ -29,16 +29,41 @@ func SetupTestDB(t *testing.T) *gorm.DB {
 
 	// 使用 AutoMigrate 自动创建表
 	// 注意：需要禁用外键约束以避免复杂的外键关系问题
-	sqlDB, _ := db.DB()
-	sqlDB.Exec("PRAGMA foreign_keys = OFF")
+	sqlDB, err := db.DB()
+	if err != nil {
+		t.Fatalf("failed to access test database connection: %v", err)
+	}
+	// SQLite 的内存数据库按连接隔离。测试中存在异步通知写入，固定为单连接，
+	// 避免连接池切换后访问到未迁移的空数据库。
+	sqlDB.SetMaxOpenConns(1)
+	sqlDB.SetMaxIdleConns(1)
+	if _, err := sqlDB.Exec("PRAGMA foreign_keys = OFF"); err != nil {
+		t.Fatalf("failed to configure test database: %v", err)
+	}
 
 	// 自动迁移模型
 	if err := db.AutoMigrate(
 		&models.User{},
+		&models.SiteConfig{},
 		&models.CommissionOrder{},
+		&models.PaymentRecord{},
+		&models.ScheduleSlot{},
 		&models.Blacklist{},
 		&models.Deliverable{},
 		&models.Notification{},
+		&models.ChatThread{},
+		&models.ChatMessage{},
+		&models.UploadedFile{},
+		// 与 database.Migrate 保持一致：TodoList / 日历 / 可预约日期 / 画师空间
+		&models.ArtistWorkloadConfig{},
+		&models.ArtStyle{},
+		&models.DailyNote{},
+		&models.CalendarEvent{},
+		&models.AvailableDate{},
+		&models.ArtistWork{},
+		&models.ArtistAbout{},
+		&models.ArtistContact{},
+		&models.Moment{},
 	); err != nil {
 		t.Fatalf("failed to migrate test database: %v", err)
 	}
@@ -60,7 +85,7 @@ func GenerateTestToken(uid int64, role models.UserRole) string {
 // 为了避免循环导入，直接在这里实现
 func generateTestTokenInternal(uid int64, role models.UserRole) string {
 	now := time.Now()
-	
+
 	claims := jwtLib.MapClaims{
 		"user_id": uid,
 		"role":    string(role),
@@ -84,8 +109,14 @@ func CreateTestUser(db *gorm.DB, uid int64, role models.UserRole, email string) 
 		Role:         role,
 		Email:        &email,
 		Nickname:     "TestUser",
+		Slug:         fmt.Sprintf("user_%d", uid), // slug 有唯一索引，按 UID 生成避免冲突
 		IsActive:     true,
 		ArtistStatus: models.ArtistStatusUnapplied,
+	}
+	if role == models.UserRoleArtist {
+		user.ArtistVerified = true
+		user.CommissionOpen = true
+		user.ArtistStatus = models.ArtistStatusApproved
 	}
 
 	if err := db.Create(user).Error; err != nil {
