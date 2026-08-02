@@ -55,6 +55,36 @@ type RemoveBlacklistResponse struct {
 	Message string `json:"message"`
 }
 
+// ==================== 修改用户 Slug ====================
+
+// UpdateUserSlugRequest 修改用户主页路径请求
+type UpdateUserSlugRequest struct {
+	// 主页路径标识（必填，2-50位小写字母/数字/下划线/中划线，允许纯数字以兼容 UID slug）
+	Slug string `json:"slug" binding:"required,min=2,max=50"`
+}
+
+// ==================== 用户列表 ====================
+
+// AdminUserItem 用户列表项
+type AdminUserItem struct {
+	UID            int64  `json:"uid"`
+	Slug           string `json:"slug"`
+	Role           string `json:"role"`
+	Nickname       string `json:"nickname"`
+	AvatarURL      string `json:"avatar_url,omitempty"`
+	Email          string `json:"email,omitempty"`
+	ArtistVerified bool   `json:"artist_verified"`
+	ArtistStatus   string `json:"artist_status"`
+	IsActive       bool   `json:"is_active"`
+	CreatedAt      string `json:"created_at"`
+}
+
+// AdminUserListResponse 用户列表响应
+type AdminUserListResponse struct {
+	List       []AdminUserItem    `json:"list"`
+	Pagination dto.PaginationInfo `json:"pagination"`
+}
+
 // ==================== 删除用户 ====================
 
 // DeleteUserResponse 删除用户响应

@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
+	"strconv"
 	"time"
 
 	"github.com/crizybrick/commission-platform/internal/dto"
@@ -69,6 +71,120 @@ func (s *AdminService) DeleteUser(uid int64, operatorID int64) error {
 	}
 
 	return nil
+}
+
+// slugPattern slug 格式：2-50位小写字母、数字、下划线或中划线（允许纯数字以兼容 UID slug）
+var slugPattern = regexp.MustCompile(`^[a-z0-9_-]{2,50}$`)
+
+// UpdateUserSlug 管理员修改用户主页路径（slug）
+func (s *AdminService) UpdateUserSlug(uid int64, slug string) (*models.User, error) {
+	// 格式校验
+	if !slugPattern.MatchString(slug) {
+		return nil, fmt.Errorf("slug 格式错误：仅允许 2-50 位小写字母、数字、下划线或中划线")
+	}
+
+	// 查询目标用户
+	var user models.User
+	if err := s.db.Where("uid = ?", uid).First(&user).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, fmt.Errorf("用户不存在")
+		}
+		return nil, fmt.Errorf("查询用户失败: %w", err)
+	}
+
+	// 唯一性校验（排除自己）；slug 为纯数字时不能与他人的 UID 冲突
+	conflictQuery := s.db.Model(&models.User{}).Where("uid <> ?", uid)
+	if numericUID, err := strconv.ParseInt(slug, 10, 64); err == nil {
+		conflictQuery = conflictQuery.Where("slug = ? OR uid = ?", slug, numericUID)
+	} else {
+		conflictQuery = conflictQuery.Where("slug = ?", slug)
+	}
+	var conflictCount int64
+	if err := conflictQuery.Count(&conflictCount).Error; err != nil {
+		return nil, fmt.Errorf("检查 slug 唯一性失败: %w", err)
+	}
+	if conflictCount > 0 {
+		return nil, fmt.Errorf("该 slug 已被占用")
+	}
+
+	// 更新
+	if err := s.db.Model(&user).Update("slug", slug).Error; err != nil {
+		return nil, fmt.Errorf("更新 slug 失败: %w", err)
+	}
+
+	user.Slug = slug
+	return &user, nil
+}
+
+// GetUsers 获取用户列表（分页 + 搜索，供 AdminDashboard 使用）
+func (s *AdminService) GetUsers(page, pageSize int, keyword string) (*AdminUserListResponse, error) {
+	if page <= 0 {
+		page = 1
+	}
+	if pageSize <= 0 || pageSize > 100 {
+		pageSize = 20
+	}
+
+	query := s.db.Model(&models.User{})
+
+	// 关键字搜索：昵称 / slug / 邮箱 模糊匹配，纯数字时额外匹配 UID
+	if keyword != "" {
+		like := "%" + keyword + "%"
+		if uid, err := strconv.ParseInt(keyword, 10, 64); err == nil {
+			query = query.Where("nickname LIKE ? OR slug LIKE ? OR email LIKE ? OR uid = ?", like, like, like, uid)
+		} else {
+			query = query.Where("nickname LIKE ? OR slug LIKE ? OR email LIKE ?", like, like, like)
+		}
+	}
+
+	// 查询总数
+	var total int64
+	if err := query.Count(&total).Error; err != nil {
+		return nil, fmt.Errorf("查询用户总数失败: %w", err)
+	}
+
+	// 分页查询
+	var users []models.User
+	offset := (page - 1) * pageSize
+	if err := query.Order("created_at DESC").Offset(offset).Limit(pageSize).Find(&users).Error; err != nil {
+		return nil, fmt.Errorf("查询用户列表失败: %w", err)
+	}
+
+	// 组装响应
+	items := make([]AdminUserItem, 0, len(users))
+	for _, user := range users {
+		email := ""
+		if user.Email != nil {
+			email = *user.Email
+		}
+		items = append(items, AdminUserItem{
+			UID:            user.UID,
+			Slug:           user.Slug,
+			Role:           string(user.Role),
+			Nickname:       user.Nickname,
+			AvatarURL:      user.AvatarURL,
+			Email:          email,
+			ArtistVerified: user.ArtistVerified,
+			ArtistStatus:   string(user.ArtistStatus),
+			IsActive:       user.IsActive,
+			CreatedAt:      user.CreatedAt.Format(time.RFC3339),
+		})
+	}
+
+	totalPages := int(total) / pageSize
+	if int(total)%pageSize > 0 {
+		totalPages++
+	}
+
+	return &AdminUserListResponse{
+		List: items,
+		Pagination: dto.PaginationInfo{
+			Total:      total,
+			Page:       page,
+			PageSize:   pageSize,
+			TotalPages: totalPages,
+		},
+	}, nil
 }
 
 // ==================== 黑名单管理 ====================

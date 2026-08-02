@@ -86,6 +86,9 @@ type User struct {
 	// 基础身份信息
 	Role UserRole `gorm:"type:varchar(20);not null;default:'CLIENT';index:idx_user_role;comment:用户角色 CLIENT/ARTIST/ADMIN" json:"role"`
 
+	// 主页路径标识（默认 = UID 数字字符串，仅管理员可修改）
+	Slug string `gorm:"type:varchar(50);uniqueIndex;comment:主页路径标识（默认=UID，仅管理员可改）" json:"slug"`
+
 	// 认证信息（使用指针类型，确保不填时为NULL而非空字符串）
 	Username     *string `gorm:"type:varchar(50);uniqueIndex;comment:登录用户名" json:"username,omitempty"`
 	PasswordHash string  `gorm:"type:varchar(255);comment:密码哈希（bcrypt）" json:"-"` // 永远不返回密码
@@ -286,6 +289,9 @@ func (CommissionOrder) TableName() string {
 
 // ScheduleSlot 排期表
 // 用于画师管理可预约时间段，支持高效的区间查询和容量防超卖
+//
+// 【当前状态】：当前无 handler 消费本模型，保留用于未来容量功能（防超卖）。
+// 仅数据库迁移（database.go）、种子数据与过期清理定时任务（cron.go）引用。
 // 
 // 【防超卖设计】：
 // 1. 使用 (artist_id, slot_date) 唯一索引，确保同一天不会重复创建排期记录

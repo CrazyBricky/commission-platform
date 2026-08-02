@@ -123,6 +123,20 @@ func main() {
 	adminService := admin.NewAdminService(db)
 	adminHandler := admin.NewAdminHandler(adminService)
 
+	// 画师空间（作品/关于/联系/动态/可约日期/日历/Todo）
+	artistWorkHandler := handler.NewArtistWorkHandler(db)
+	artistAboutHandler := handler.NewArtistAboutHandler(db)
+	artistContactHandler := handler.NewArtistContactHandler(db)
+	momentHandler := handler.NewMomentHandler(db)
+	availableDateHandler := handler.NewAvailableDateHandler(db)
+	calendarHandler := handler.NewCalendarHandler(db)
+	todoHandler := handler.NewTodoHandler(db)
+
+	// 空间主页信息 / 页面DIY配置 / 画师公开列表
+	spaceHandler := handler.NewSpaceHandler(db)
+	pageConfigHandler := handler.NewPageConfigHandler(db)
+	artistHandler := handler.NewArtistHandler(db)
+
 	// ==================== 初始化定时任务引擎 ====================
 	cronManager := cron.NewCronManager(db, rdb)
 	if err := cronManager.InitCronJobs(); err != nil {
@@ -161,11 +175,32 @@ func main() {
 			auth.POST("/refresh", authHandler.RefreshToken)
 		}
 		
-		// 订单查询（公开）
-		apiV1.GET("/orders/:order_no", orderHandler.GetOrderByOrderNo)
+		// 订单查询（公开，但挂可选认证：当事人/管理员返回完整数据，游客返回脱敏数据）
+		apiV1.GET("/orders/:order_no", middleware.OptionalAuthMiddleware(), orderHandler.GetOrderByOrderNo)
 		
 		// 站点主页配置（公开）
 		apiV1.GET("/site/home", siteConfigHandler.GetSiteHome)
+
+		// 用户公开空间（无需认证）
+		apiV1.GET("/space/:slug", spaceHandler.GetSpaceInfo)
+		apiV1.GET("/space/:slug/works", artistWorkHandler.GetPublicWorks)
+		apiV1.GET("/space/:slug/about", artistAboutHandler.GetPublicAbout)
+		apiV1.GET("/space/:slug/contact", artistContactHandler.GetPublicContact)
+		apiV1.GET("/space/:slug/moments", momentHandler.GetPublicMoments)
+		apiV1.GET("/space/:slug/moments/:id", momentHandler.GetPublicMoment)
+		apiV1.GET("/space/:slug/available-dates", availableDateHandler.GetPublicAvailableDates)
+		apiV1.GET("/space/:slug/schedules", calendarHandler.GetPublicSchedules)
+		apiV1.GET("/space/:slug/workload", todoHandler.GetPublicWorkload)
+		apiV1.GET("/space/:slug/styles", todoHandler.GetPublicArtStyles)
+		apiV1.GET("/space/:slug/notes", todoHandler.GetPublicMonthNotes)
+		apiV1.GET("/space/:slug/page-config", pageConfigHandler.GetPublicPageConfig)
+
+		// 公开留言（供首页使用）
+		apiV1.GET("/public/notes", todoHandler.GetPublicDailyNote)
+
+		// 画师公开列表与详情（无需认证）
+		apiV1.GET("/artists", artistHandler.GetArtists)
+		apiV1.GET("/artists/:uid", artistHandler.GetArtistDetail)
 		
 		// ==================== 需要认证的路由 ====================
 		authorized := apiV1.Group("/")
@@ -180,6 +215,13 @@ func main() {
 			// 支付记录更新
 			authorized.PATCH("/orders/:order_no/payment", orderHandler.UpdatePayment)
 			
+			// 个人资料（当前登录用户，含 slug；slug 仅管理员可改）
+			authorized.GET("/me", meHandler.GetMe)
+			authorized.PUT("/me", meHandler.UpdateMe)
+
+			// 注销账号（软删除 + 停用）
+			authorized.DELETE("/me", meHandler.DeleteMe)
+
 			// 我的委托列表
 			authorized.GET("/me/orders", meHandler.GetMyOrders)
 
@@ -217,13 +259,74 @@ func main() {
 
 			// ==================== 画师入驻申请 ====================
 			authorized.POST("/me/artist-application", meHandler.SubmitArtistApplication)
+
+			// ==================== 我的主页经营（所有登录用户可用）====================
+			// 作品管理
+			authorized.GET("/user/works", artistWorkHandler.GetMyWorks)
+			authorized.POST("/user/works", artistWorkHandler.CreateWork)
+			authorized.PUT("/user/works/:id", artistWorkHandler.UpdateWork)
+			authorized.DELETE("/user/works/:id", artistWorkHandler.DeleteWork)
+			authorized.PATCH("/user/works/:id/status", artistWorkHandler.ToggleWorkStatus)
+
+			// 关于页面
+			authorized.GET("/user/about", artistAboutHandler.GetMyAbout)
+			authorized.PUT("/user/about", artistAboutHandler.UpdateMyAbout)
+
+			// 联系方式
+			authorized.GET("/user/contact", artistContactHandler.GetMyContact)
+			authorized.PUT("/user/contact", artistContactHandler.UpdateMyContact)
+
+			// 动态管理
+			authorized.GET("/user/moments", momentHandler.GetMyMoments)
+			authorized.POST("/user/moments", momentHandler.CreateMoment)
+			authorized.GET("/user/moments/:id", momentHandler.GetMyMoment)
+			authorized.PUT("/user/moments/:id", momentHandler.UpdateMoment)
+			authorized.DELETE("/user/moments/:id", momentHandler.DeleteMoment)
+
+			// 页面DIY配置
+			authorized.GET("/user/page-config", pageConfigHandler.GetMyPageConfig)
+			authorized.PUT("/user/page-config", pageConfigHandler.UpsertMyPageConfig)
+
+			// ==================== 画师专属（排期/日历/Todo）====================
+			artist := authorized.Group("/")
+			// ARTIST 专属功能，ADMIN 同样放行（便于管理员代为维护排期）
+			artist.Use(middleware.RoleRequired("ARTIST", "ADMIN"))
+			{
+				// 可预约日期（注意：静态路径 batch 先于参数路径 :date 注册）
+				artist.GET("/user/available-dates", availableDateHandler.GetMyAvailableDates)
+				artist.POST("/user/available-dates", availableDateHandler.AddAvailableDate)
+				artist.POST("/user/available-dates/batch", availableDateHandler.BatchAddAvailableDates)
+				artist.PUT("/user/available-dates/:date", availableDateHandler.UpdateAvailableDate)
+				artist.DELETE("/user/available-dates/:date", availableDateHandler.DeleteAvailableDate)
+
+				// 日历事件
+				artist.GET("/calendar", calendarHandler.GetCalendarEvents)
+				artist.POST("/calendar", calendarHandler.CreateCalendarEvent)
+				artist.PUT("/calendar/:id", calendarHandler.UpdateCalendarEvent)
+				artist.DELETE("/calendar/:id", calendarHandler.DeleteCalendarEvent)
+
+				// 画师资料更新（标签/价格区间/约稿须知/开放状态）
+				artist.PUT("/me/artist-profile", meHandler.UpdateArtistProfile)
+
+				// Todo：工作量配置 / 画风 / 每日留言
+				artist.GET("/todo/workload", todoHandler.GetWorkloadConfig)
+				artist.PUT("/todo/workload", todoHandler.UpdateWorkloadConfig)
+				artist.GET("/todo/styles", todoHandler.GetArtStyles)
+				artist.POST("/todo/styles", todoHandler.CreateArtStyle)
+				artist.PUT("/todo/styles/:id", todoHandler.UpdateArtStyle)
+				artist.DELETE("/todo/styles/:id", todoHandler.DeleteArtStyle)
+				artist.GET("/todo/notes", todoHandler.GetDailyNote)
+				artist.PUT("/todo/notes", todoHandler.SaveDailyNote)
+			}
 			
 			// ==================== 管理员专属路由 ====================
 			admin := authorized.Group("/admin")
 			admin.Use(middleware.AdminRequired())
 			{
 				// 用户管理
+				admin.GET("/users", adminHandler.GetUsers)
 				admin.PATCH("/users/:uid/role", adminHandler.UpdateUserRole)
+				admin.PATCH("/users/:uid/slug", adminHandler.UpdateUserSlug)
 				admin.DELETE("/users/:uid", adminHandler.DeleteUser)
 				
 				// 黑名单管理

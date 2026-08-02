@@ -120,8 +120,9 @@ func OptionalAuthMiddleware() gin.HandlerFunc {
 			return
 		}
 
+		// 与 AuthMiddleware 保持一致：Role 统一存 string，避免 GetUserRole 的 .(string) 断言 panic
 		c.Set(string(ContextKeyUserID), claims.UserID)
-		c.Set(string(ContextKeyUserRole), claims.Role)
+		c.Set(string(ContextKeyUserRole), string(claims.Role))
 		c.Set(string(ContextKeyClaims), claims)
 
 		c.Next()

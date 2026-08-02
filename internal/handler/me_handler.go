@@ -3,6 +3,7 @@ package handler
 import (
 	"log"
 	"net/http"
+	"unicode/utf8"
 
 	"github.com/crizybrick/commission-platform/internal/dto"
 	"github.com/crizybrick/commission-platform/internal/middleware"
@@ -60,6 +61,196 @@ func (h *MeHandler) GetMyOrders(c *gin.Context) {
 	}
 
 	response.Success(c, resp)
+}
+
+// meUpdatableFields PUT /me 允许修改的字段白名单
+var meUpdatableFields = map[string]bool{
+	"nickname":     true,
+	"avatar_url":   true,
+	"bio":          true,
+	"contact_info": true,
+}
+
+// GetMe 获取当前登录用户完整信息（含 slug，不含密码）
+// GET /api/v1/me
+func (h *MeHandler) GetMe(c *gin.Context) {
+	userID, exists := middleware.GetUserID(c)
+	if !exists {
+		response.Unauthorized(c, "未登录或登录已过期")
+		return
+	}
+
+	user, err := h.meService.GetMe(userID)
+	if err != nil {
+		log.Printf("[GetMe] 错误: %v", err)
+		if err.Error() == "用户不存在" {
+			response.NotFound(c, err.Error())
+		} else {
+			response.InternalError(c, "获取个人信息失败，请稍后重试")
+		}
+		return
+	}
+
+	response.Success(c, user)
+}
+
+// UpdateMe 更新当前登录用户个人资料
+// PUT /api/v1/me
+// 仅允许 nickname/avatar_url/bio/contact_info；显式拒绝 slug（主页路径仅管理员可修改）
+func (h *MeHandler) UpdateMe(c *gin.Context) {
+	userID, exists := middleware.GetUserID(c)
+	if !exists {
+		response.Unauthorized(c, "未登录或登录已过期")
+		return
+	}
+
+	var body map[string]interface{}
+	if err := c.ShouldBindJSON(&body); err != nil {
+		response.BadRequest(c, "请求参数错误: "+err.Error())
+		return
+	}
+
+	// 明确拒绝 slug 字段
+	if _, ok := body["slug"]; ok {
+		response.BadRequest(c, "主页路径仅管理员可修改")
+		return
+	}
+
+	// 仅保留白名单内的字符串字段
+	updates := make(map[string]interface{})
+	for key, value := range body {
+		if !meUpdatableFields[key] {
+			continue
+		}
+		strValue, ok := value.(string)
+		if !ok {
+			response.BadRequest(c, "字段 "+key+" 必须是字符串")
+			return
+		}
+		updates[key] = strValue
+	}
+
+	user, err := h.meService.UpdateMe(userID, updates)
+	if err != nil {
+		log.Printf("[UpdateMe] 错误: %v", err)
+		if err.Error() == "用户不存在" {
+			response.NotFound(c, err.Error())
+		} else {
+			response.InternalError(c, "更新个人信息失败，请稍后重试")
+		}
+		return
+	}
+
+	response.SuccessWithMessage(c, "资料更新成功", user)
+}
+
+// artistProfileUpdatableFields PUT /me/artist-profile 允许修改的字段白名单
+var artistProfileUpdatableFields = map[string]bool{
+	"artist_tags":      true,
+	"price_range_min":  true,
+	"price_range_max":  true,
+	"commission_rules": true,
+	"commission_open":  true,
+}
+
+// UpdateArtistProfile 更新画师资料（画师/管理员）
+// PUT /api/v1/me/artist-profile
+// 仅更新传入的白名单字段；commission_open=false 是合法值，故用 map 接收 body 判空
+func (h *MeHandler) UpdateArtistProfile(c *gin.Context) {
+	userID, exists := middleware.GetUserID(c)
+	if !exists {
+		response.Unauthorized(c, "未登录或登录已过期")
+		return
+	}
+
+	var body map[string]interface{}
+	if err := c.ShouldBindJSON(&body); err != nil {
+		response.BadRequest(c, "请求参数错误: "+err.Error())
+		return
+	}
+
+	// 仅保留白名单内的字段，并按字段类型校验
+	updates := make(map[string]interface{})
+	for key, value := range body {
+		if !artistProfileUpdatableFields[key] {
+			continue
+		}
+		switch key {
+		case "artist_tags", "commission_rules":
+			strValue, ok := value.(string)
+			if !ok {
+				response.BadRequest(c, "字段 "+key+" 必须是字符串")
+				return
+			}
+			if key == "artist_tags" && utf8.RuneCountInString(strValue) > 255 {
+				response.BadRequest(c, "画师标签长度不能超过 255 字符")
+				return
+			}
+			updates[key] = strValue
+		case "commission_open":
+			boolValue, ok := value.(bool)
+			if !ok {
+				response.BadRequest(c, "字段 "+key+" 必须是布尔值")
+				return
+			}
+			updates[key] = boolValue
+		case "price_range_min", "price_range_max":
+			// JSON 数字解码为 float64
+			numValue, ok := value.(float64)
+			if !ok {
+				response.BadRequest(c, "字段 "+key+" 必须是数字")
+				return
+			}
+			intValue := int64(numValue)
+			if float64(intValue) != numValue {
+				response.BadRequest(c, "字段 "+key+" 必须是整数")
+				return
+			}
+			if intValue < 0 {
+				response.BadRequest(c, "价格区间不能为负数")
+				return
+			}
+			updates[key] = intValue
+		}
+	}
+
+	user, err := h.meService.UpdateArtistProfile(userID, updates)
+	if err != nil {
+		log.Printf("[UpdateArtistProfile] 错误: %v", err)
+		switch err.Error() {
+		case "用户不存在":
+			response.NotFound(c, err.Error())
+		case "价格区间下限不能大于上限":
+			response.BadRequest(c, err.Error())
+		default:
+			response.InternalError(c, "更新画师资料失败，请稍后重试")
+		}
+		return
+	}
+
+	response.SuccessWithMessage(c, "画师资料更新成功", user)
+}
+
+// DeleteMe 注销当前账号（软删除 + 停用）
+// DELETE /api/v1/me
+func (h *MeHandler) DeleteMe(c *gin.Context) {
+	userID, exists := middleware.GetUserID(c)
+	if !exists {
+		response.Unauthorized(c, "未登录或登录已过期")
+		return
+	}
+
+	if err := h.meService.DeleteMe(userID); err != nil {
+		log.Printf("[DeleteMe] 错误: %v", err)
+		if err.Error() == "用户不存在" {
+			response.NotFound(c, err.Error())
+		} else {
+			response.InternalError(c, "注销账号失败，请稍后重试")
+		}
+		return
+	}
+
+	response.SuccessWithMessage(c, "账号已注销", nil)
 }
 
 // SubmitArtistApplication 提交画师入驻申请

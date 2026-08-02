@@ -21,8 +21,9 @@ func NewSiteConfigHandler(siteConfigService *service.SiteConfigService) *SiteCon
 	return &SiteConfigHandler{siteConfigService: siteConfigService}
 }
 
-// UpdateSiteConfig 更新站点 DIY 配置（画师/管理员）
+// UpdateSiteConfig 更新站点 DIY 配置（仅管理员）
 // PATCH /api/v1/artist/site-config
+// 注：路由路径保持不变（前端已使用该路径），仅收紧 handler 内角色判断
 func (h *SiteConfigHandler) UpdateSiteConfig(c *gin.Context) {
 	// 从 JWT Context 获取用户角色
 	userRoleStr, exists := middleware.GetUserRole(c)
@@ -31,10 +32,10 @@ func (h *SiteConfigHandler) UpdateSiteConfig(c *gin.Context) {
 		return
 	}
 
-	// 校验角色必须是 ARTIST 或 ADMIN
+	// 校验角色必须是 ADMIN（站点配置为全站主题，画师不可修改）
 	userRole := models.UserRole(userRoleStr)
-	if userRole != models.UserRoleArtist && userRole != models.UserRoleAdmin {
-		response.Error(c, 403, 403, "权限不足，仅画师或管理员可更新站点配置")
+	if userRole != models.UserRoleAdmin {
+		response.Error(c, 403, 403, "权限不足，仅管理员可更新站点配置")
 		return
 	}
 

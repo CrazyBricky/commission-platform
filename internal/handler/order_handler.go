@@ -5,6 +5,7 @@ import (
 
 	"github.com/crizybrick/commission-platform/internal/dto"
 	"github.com/crizybrick/commission-platform/internal/middleware"
+	"github.com/crizybrick/commission-platform/internal/models"
 	"github.com/crizybrick/commission-platform/internal/pkg/response"
 	"github.com/crizybrick/commission-platform/internal/service"
 	"github.com/gin-gonic/gin"
@@ -63,7 +64,8 @@ func (h *OrderHandler) SubmitCommission(c *gin.Context) {
 }
 
 // GetOrderByOrderNo 根据订单号查询订单详情
-// GET /api/v1/orders/:order_no
+// GET /api/v1/orders/:order_no（公开路由，挂 OptionalAuthMiddleware）
+// 订单当事人（客户/画师）或 ADMIN 返回完整数据；游客及其他登录用户返回脱敏数据
 func (h *OrderHandler) GetOrderByOrderNo(c *gin.Context) {
 	var req dto.GetOrderRequest
 
@@ -77,18 +79,58 @@ func (h *OrderHandler) GetOrderByOrderNo(c *gin.Context) {
 	resp, err := h.orderService.GetOrderByOrderNo(req.OrderNo)
 	if err != nil {
 		log.Printf("[GetOrderByOrderNo] 错误: %v", err)
-		
+
 		if err.Error() == "订单不存在" {
 			response.NotFound(c, "订单不存在")
 			return
 		}
-		
+
 		response.InternalError(c, "查询订单失败，请稍后重试")
 		return
 	}
 
+	// 非当事人且非管理员（含游客）：返回脱敏版本
+	if !isOrderParticipant(c, resp) {
+		maskOrderDetail(resp)
+	}
+
 	// 返回成功响应
 	response.Success(c, resp)
+}
+
+// isOrderParticipant 判断当前请求者是否为订单当事人（客户/画师）或管理员
+// 未携带有效 Token 的游客由 OptionalAuthMiddleware 放行，Context 中无 user_id，视为非当事人
+func isOrderParticipant(c *gin.Context, resp *dto.OrderDetailResponse) bool {
+	userID, exists := middleware.GetUserID(c)
+	if !exists {
+		return false
+	}
+	if role, ok := middleware.GetUserRole(c); ok && role == string(models.UserRoleAdmin) {
+		return true
+	}
+	return userID == resp.Client.UID || userID == resp.Artist.UID
+}
+
+// maskOrderDetail 对订单详情做脱敏处理（复用同一返回结构，显式置空敏感字段）
+// 保留 order_no/status/type/title/报价金额/支付状态/时间线等公开信息
+func maskOrderDetail(resp *dto.OrderDetailResponse) {
+	resp.Client.UID = 0
+	resp.Client.Nickname = maskNickname(resp.Client.Nickname)
+	resp.Client.AvatarURL = ""
+	resp.Artist.UID = 0
+	resp.Artist.Nickname = maskNickname(resp.Artist.Nickname)
+	resp.Artist.AvatarURL = ""
+	resp.Description = ""
+	resp.References = nil
+}
+
+// maskNickname 昵称打码：首字符 + "**"（空串安全处理）
+func maskNickname(nickname string) string {
+	runes := []rune(nickname)
+	if len(runes) == 0 {
+		return ""
+	}
+	return string(runes[0]) + "**"
 }
 
 // UpdateOrderStatus 更新订单状态

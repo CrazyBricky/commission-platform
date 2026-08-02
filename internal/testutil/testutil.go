@@ -64,6 +64,7 @@ func SetupTestDB(t *testing.T) *gorm.DB {
 		&models.ArtistAbout{},
 		&models.ArtistContact{},
 		&models.Moment{},
+		&models.PageConfig{},
 	); err != nil {
 		t.Fatalf("failed to migrate test database: %v", err)
 	}
@@ -109,7 +110,7 @@ func CreateTestUser(db *gorm.DB, uid int64, role models.UserRole, email string) 
 		Role:         role,
 		Email:        &email,
 		Nickname:     "TestUser",
-		Slug:         fmt.Sprintf("user_%d", uid), // slug 有唯一索引，按 UID 生成避免冲突
+		Slug:         fmt.Sprintf("%d", uid), // 默认 slug = UID 数字字符串，唯一避免索引冲突
 		IsActive:     true,
 		ArtistStatus: models.ArtistStatusUnapplied,
 	}

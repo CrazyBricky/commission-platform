@@ -4,6 +4,7 @@ import (
 	"log"
 	"net/http"
 	"strconv"
+	"strings"
 
 	"github.com/crizybrick/commission-platform/internal/dto"
 	"github.com/crizybrick/commission-platform/internal/middleware"
@@ -106,6 +107,65 @@ func (h *AdminHandler) DeleteUser(c *gin.Context) {
 	response.SuccessWithMessage(c, "用户已删除", &DeleteUserResponse{
 		Message: "用户已删除",
 	})
+}
+
+// GetUsers 获取用户列表（分页 + 搜索）
+// GET /api/v1/admin/users?page=1&page_size=20&keyword=xxx
+func (h *AdminHandler) GetUsers(c *gin.Context) {
+	// 获取分页与搜索参数
+	page, _ := strconv.Atoi(c.DefaultQuery("page", "1"))
+	pageSize, _ := strconv.Atoi(c.DefaultQuery("page_size", "20"))
+	keyword := strings.TrimSpace(c.Query("keyword"))
+
+	// 调用Service层
+	resp, err := h.adminService.GetUsers(page, pageSize, keyword)
+	if err != nil {
+		log.Printf("[GetUsers] 错误: %v", err)
+		response.InternalError(c, "获取用户列表失败")
+		return
+	}
+
+	response.Success(c, resp)
+}
+
+// UpdateUserSlug 管理员修改用户主页路径（slug）
+// PATCH /api/v1/admin/users/:uid/slug
+func (h *AdminHandler) UpdateUserSlug(c *gin.Context) {
+	// 获取目标用户UID
+	uidStr := c.Param("uid")
+	uid, err := strconv.ParseInt(uidStr, 10, 64)
+	if err != nil {
+		response.BadRequest(c, "UID格式错误")
+		return
+	}
+
+	// 绑定请求体
+	var req UpdateUserSlugRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		response.BadRequest(c, "请求参数错误: "+err.Error())
+		return
+	}
+
+	// 调用Service层
+	user, err := h.adminService.UpdateUserSlug(uid, strings.TrimSpace(req.Slug))
+	if err != nil {
+		log.Printf("[UpdateUserSlug] 错误: %v", err)
+
+		errMsg := err.Error()
+		switch {
+		case errMsg == "用户不存在":
+			response.NotFound(c, errMsg)
+		case errMsg == "该 slug 已被占用":
+			response.Error(c, http.StatusConflict, 409, errMsg)
+		case strings.HasPrefix(errMsg, "slug 格式错误"):
+			response.BadRequest(c, errMsg)
+		default:
+			response.InternalError(c, "更新 slug 失败，请稍后重试")
+		}
+		return
+	}
+
+	response.SuccessWithMessage(c, "slug 更新成功", user)
 }
 
 // ==================== 黑名单管理 ====================

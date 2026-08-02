@@ -111,6 +111,101 @@ func (s *MeService) GetMyOrders(userID int64, role models.UserRole, req *dto.Get
 	}, nil
 }
 
+// ==================== 个人资料 ====================
+
+// GetMe 获取当前用户完整信息（models.User 的 PasswordHash 带 json:"-"，序列化不含密码）
+func (s *MeService) GetMe(userID int64) (*models.User, error) {
+	var user models.User
+	if err := s.db.Where("uid = ?", userID).First(&user).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, fmt.Errorf("用户不存在")
+		}
+		return nil, fmt.Errorf("查询用户失败: %w", err)
+	}
+	return &user, nil
+}
+
+// UpdateMe 更新个人资料，仅允许白名单字段（slug 在 handler 层明确拒绝）
+func (s *MeService) UpdateMe(userID int64, updates map[string]interface{}) (*models.User, error) {
+	var user models.User
+	if err := s.db.Where("uid = ?", userID).First(&user).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, fmt.Errorf("用户不存在")
+		}
+		return nil, fmt.Errorf("查询用户失败: %w", err)
+	}
+
+	if len(updates) > 0 {
+		if err := s.db.Model(&user).Updates(updates).Error; err != nil {
+			return nil, fmt.Errorf("更新资料失败: %w", err)
+		}
+		// 重新查询获取最新数据
+		if err := s.db.Where("uid = ?", userID).First(&user).Error; err != nil {
+			return nil, fmt.Errorf("查询用户失败: %w", err)
+		}
+	}
+
+	return &user, nil
+}
+
+// UpdateArtistProfile 更新画师资料，仅更新传入的白名单字段
+// 价格区间校验：与库中现值合并后，要求 0 <= min <= max
+func (s *MeService) UpdateArtistProfile(userID int64, updates map[string]interface{}) (*models.User, error) {
+	var user models.User
+	if err := s.db.Where("uid = ?", userID).First(&user).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, fmt.Errorf("用户不存在")
+		}
+		return nil, fmt.Errorf("查询用户失败: %w", err)
+	}
+
+	// 价格区间校验：未传入的一侧使用库中现值合并比较
+	newMin := user.PriceRangeMin
+	newMax := user.PriceRangeMax
+	if v, ok := updates["price_range_min"].(int64); ok {
+		newMin = v
+	}
+	if v, ok := updates["price_range_max"].(int64); ok {
+		newMax = v
+	}
+	if newMax < newMin {
+		return nil, fmt.Errorf("价格区间下限不能大于上限")
+	}
+
+	if len(updates) > 0 {
+		if err := s.db.Model(&user).Updates(updates).Error; err != nil {
+			return nil, fmt.Errorf("更新画师资料失败: %w", err)
+		}
+		// 重新查询获取最新数据
+		if err := s.db.Where("uid = ?", userID).First(&user).Error; err != nil {
+			return nil, fmt.Errorf("查询用户失败: %w", err)
+		}
+	}
+
+	return &user, nil
+}
+
+// DeleteMe 注销账号：软删除用户（GORM DeletedAt）并将 is_active 置 false
+func (s *MeService) DeleteMe(userID int64) error {
+	var user models.User
+	if err := s.db.Where("uid = ?", userID).First(&user).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return fmt.Errorf("用户不存在")
+		}
+		return fmt.Errorf("查询用户失败: %w", err)
+	}
+
+	// 先停用账号，再软删除
+	if err := s.db.Model(&user).Update("is_active", false).Error; err != nil {
+		return fmt.Errorf("停用账号失败: %w", err)
+	}
+	if err := s.db.Delete(&user).Error; err != nil {
+		return fmt.Errorf("注销账号失败: %w", err)
+	}
+
+	return nil
+}
+
 // ==================== 画师入驻申请 ====================
 
 // SubmitArtistApplication 提交画师入驻申请

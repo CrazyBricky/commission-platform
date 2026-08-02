@@ -248,7 +248,7 @@ func (s *AuthService) LoginByCode(req *dto.LoginByCodeRequest) (*dto.LoginByCode
 				UID:      uid,
 				Email:    emailPtr,
 				Nickname: nickname,
-				Slug:     fmt.Sprintf("user_%d", uid), // 生成唯一 slug，避免唯一索引冲突
+				Slug:     fmt.Sprintf("%d", uid), // 默认 slug = UID 数字字符串，唯一且与 UID 兜底查询一致
 				IsActive: true,
 				// CommissionOpen 默认 false，申请成为画师后才开放
 			}

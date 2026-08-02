@@ -44,6 +44,17 @@ func InitMySQL(cfg *config.DBConfig) (*gorm.DB, error) {
 func Migrate(db *gorm.DB) error {
 	log.Println("🔄 开始执行数据库迁移...")
 
+	// 预迁移：若 users 表已存在但缺少 slug 列，先加列并回填，
+	// 避免 AutoMigrate 创建 slug 唯一索引时因存量重复空值失败
+	if db.Migrator().HasTable(&models.User{}) && !db.Migrator().HasColumn(&models.User{}, "slug") {
+		if err := db.Exec("ALTER TABLE users ADD COLUMN slug varchar(50) NULL").Error; err != nil {
+			return fmt.Errorf("添加 users.slug 列失败: %w", err)
+		}
+		if err := backfillUserSlug(db); err != nil {
+			return err
+		}
+	}
+
 	// 自动迁移模型
 	// 注意：生产环境建议使用更严格的迁移策略，如使用gormigrate或手动管理
 	err := db.AutoMigrate(
@@ -70,9 +81,16 @@ func Migrate(db *gorm.DB) error {
 		&models.ArtistAbout{},
 		&models.ArtistContact{},
 		&models.Moment{},
+		// 页面DIY配置
+		&models.PageConfig{},
 	)
 	if err != nil {
 		return fmt.Errorf("数据库迁移失败: %w", err)
+	}
+
+	// 幂等回填老数据的 slug（默认 = UID 数字字符串）
+	if err := backfillUserSlug(db); err != nil {
+		return err
 	}
 
 	// 创建默认站点配置（如果不存在）
@@ -81,6 +99,15 @@ func Migrate(db *gorm.DB) error {
 	}
 
 	log.Println("✅ 数据库迁移完成！")
+	return nil
+}
+
+// backfillUserSlug 幂等回填 users.slug：slug = UID 数字字符串
+// CAST(uid AS CHAR) 在 MySQL 与 SQLite 中均可将整数转为字符串（SQLite 按类型亲和性处理）
+func backfillUserSlug(db *gorm.DB) error {
+	if err := db.Exec("UPDATE users SET slug = CAST(uid AS CHAR) WHERE slug IS NULL OR slug = ''").Error; err != nil {
+		return fmt.Errorf("回填用户 slug 失败: %w", err)
+	}
 	return nil
 }
 
@@ -135,6 +162,7 @@ func SeedDevelopmentData(db *gorm.DB) error {
 	artistEmail := "artist@openblog.local"
 	artist := &models.User{
 		UID:             artistUID,
+		Slug:            fmt.Sprintf("%d", artistUID),
 		Role:            models.UserRoleArtist,
 		Email:           &artistEmail,
 		Nickname:        "OpenBlog 示范画师",
