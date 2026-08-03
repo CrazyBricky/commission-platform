@@ -36,16 +36,16 @@ type GetMyOrdersResponse struct {
 
 // MyOrderItem 订单列表项（简化版）
 type MyOrderItem struct {
-	OrderID       uint64             `json:"order_id"`
-	OrderNo       string             `json:"order_no"`
-	Status        models.OrderStatus `json:"status"`
-	StatusText    string             `json:"status_text"`
-	OrderType     string             `json:"order_type"`
-	Title         string             `json:"title"`
-	FinalPrice    int64              `json:"final_price"`
+	OrderID       uint64               `json:"order_id"`
+	OrderNo       string               `json:"order_no"`
+	Status        models.OrderStatus   `json:"status"`
+	StatusText    string               `json:"status_text"`
+	OrderType     string               `json:"order_type"`
+	Title         string               `json:"title"`
+	FinalPrice    int64                `json:"final_price"`
 	PaymentStatus models.PaymentStatus `json:"payment_status"`
-	CreatedAt     string             `json:"created_at"`
-	
+	CreatedAt     string               `json:"created_at"`
+
 	// 根据角色不同，显示对方信息
 	// 如果是 CLIENT，显示 Artist 信息
 	// 如果是 ARTIST，显示 Client 信息

@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"errors"
 	"log"
 	"net/http"
 	"strconv"
@@ -59,14 +60,11 @@ func (h *DeliverableHandler) UploadDeliverable(c *gin.Context) {
 	// 获取上传的文件
 	fileHeader, err := c.FormFile("file")
 	if err != nil {
+		if middleware.IsBodyTooLarge(err) {
+			response.Error(c, http.StatusRequestEntityTooLarge, 413, "文件大小超过限制")
+			return
+		}
 		response.BadRequest(c, "请上传图片文件: "+err.Error())
-		return
-	}
-
-	// 校验文件类型（只允许图片）
-	contentType := fileHeader.Header.Get("Content-Type")
-	if !isImageContentType(contentType) {
-		response.BadRequest(c, "只允许上传图片文件（JPEG/PNG/GIF/WebP）")
 		return
 	}
 
@@ -83,6 +81,10 @@ func (h *DeliverableHandler) UploadDeliverable(c *gin.Context) {
 			response.Error(c, http.StatusForbidden, 403, errMsg)
 		case errMsg == "当前订单状态不允许上传交付物":
 			response.Error(c, http.StatusConflict, 409, errMsg)
+		case errors.Is(err, service.ErrUploadQuotaExceeded):
+			response.Error(c, http.StatusTooManyRequests, 429, errMsg)
+		case errors.Is(err, service.ErrInvalidUpload):
+			response.BadRequest(c, errMsg)
 		default:
 			response.InternalError(c, "上传交付物失败，请稍后重试")
 		}
@@ -90,6 +92,40 @@ func (h *DeliverableHandler) UploadDeliverable(c *gin.Context) {
 	}
 
 	response.SuccessWithMessage(c, "交付物上传成功", resp)
+}
+
+// DownloadOriginal 下载原图。未付款客户不会通过权限校验。
+func (h *DeliverableHandler) DownloadOriginal(c *gin.Context) {
+	userID, exists := middleware.GetUserID(c)
+	if !exists {
+		response.Unauthorized(c, "未登录或登录已过期")
+		return
+	}
+	roleString, exists := middleware.GetUserRole(c)
+	if !exists {
+		response.Unauthorized(c, "登录信息不完整")
+		return
+	}
+	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
+	if err != nil {
+		response.BadRequest(c, "交付物ID格式错误")
+		return
+	}
+
+	path, filename, err := h.deliverableService.GetOriginalPath(userID, models.UserRole(roleString), id)
+	if err != nil {
+		switch err.Error() {
+		case "交付物不存在", "原图文件不存在":
+			response.NotFound(c, err.Error())
+		case "无权下载：订单未付款或您不是订单参与方":
+			response.Error(c, http.StatusForbidden, 403, err.Error())
+		default:
+			log.Printf("[DownloadOriginal] 错误: %v", err)
+			response.InternalError(c, "下载原图失败，请稍后重试")
+		}
+		return
+	}
+	c.FileAttachment(path, filename)
 }
 
 // ==================== 获取交付物列表 ====================
@@ -175,6 +211,8 @@ func (h *DeliverableHandler) UpdateDeliverableStatus(c *gin.Context) {
 			response.NotFound(c, errMsg)
 		case errMsg == "无权操作：只有订单客户可以确认交付物":
 			response.Error(c, http.StatusForbidden, 403, errMsg)
+		case errMsg == "交付物已处理，请刷新后重试" || errMsg == "订单已被其他人修改，请刷新后重试":
+			response.Error(c, http.StatusConflict, 409, errMsg)
 		default:
 			response.InternalError(c, "更新交付物状态失败，请稍后重试")
 		}
@@ -189,21 +227,4 @@ func (h *DeliverableHandler) UpdateDeliverableStatus(c *gin.Context) {
 	response.SuccessWithMessage(c, actionText, &dto.UpdateDeliverableStatusResponse{
 		Message: actionText,
 	})
-}
-
-// isImageContentType 检查是否是图片类型
-func isImageContentType(contentType string) bool {
-	allowedTypes := []string{
-		"image/jpeg",
-		"image/png",
-		"image/gif",
-		"image/webp",
-		"image/bmp",
-	}
-	for _, t := range allowedTypes {
-		if contentType == t {
-			return true
-		}
-	}
-	return false
 }

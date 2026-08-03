@@ -4,11 +4,16 @@ import (
 	"encoding/json"
 	"log"
 	"net/http"
+	"net/url"
+	"strings"
+	"sync"
 	"time"
 
 	"github.com/crizybrick/commission-platform/internal/dto"
+	"github.com/crizybrick/commission-platform/internal/models"
 	"github.com/crizybrick/commission-platform/internal/pkg/jwt"
 	"github.com/gorilla/websocket"
+	"gorm.io/gorm"
 )
 
 const (
@@ -40,6 +45,9 @@ type Client struct {
 
 	// 控制客户端退出的通道
 	Done chan struct{}
+
+	// 保证 Close 只执行一次
+	closeOnce sync.Once
 }
 
 // NewClient 创建新的 WebSocket 客户端
@@ -125,11 +133,14 @@ func (c *Client) WritePump() {
 	}
 }
 
-// Close 关闭客户端连接
+// Close 关闭客户端连接（线程安全，可多次调用）
 func (c *Client) Close() {
-	close(c.Done)
-	close(c.Send)
-	c.Conn.Close()
+	c.closeOnce.Do(func() {
+		close(c.Done)
+		// 不关闭 Send 通道：Hub 可能仍持有该客户端引用并向其发送消息，
+		// 关闭通道会导致 send on closed channel panic。
+		_ = c.Conn.Close()
+	})
 }
 
 // handleMessage 处理从客户端收到的消息
@@ -165,7 +176,11 @@ func (c *Client) sendPong() {
 		Timestamp: time.Now().Unix(),
 	}
 	data, _ := json.Marshal(pong)
-	c.Send <- data
+	select {
+	case c.Send <- data:
+	default:
+		c.Close()
+	}
 }
 
 // sendError 发送错误消息
@@ -186,11 +201,17 @@ func (c *Client) sendError(errorMsg string) {
 
 // ServeWs WebSocket 连接处理函数
 // GET /api/v1/ws?token=xxx
-func ServeWs(hub *Hub, tokenString string, w http.ResponseWriter, r *http.Request) {
+func ServeWs(hub *Hub, db *gorm.DB, tokenString string, w http.ResponseWriter, r *http.Request) {
 	// 1. 解析和验证 JWT Token
 	claims, err := jwt.ParseAccessToken(tokenString, nil)
 	if err != nil {
 		log.Printf("❌ WebSocket 连接失败: 无效的 Token: %v", err)
+		http.Error(w, "Unauthorized", http.StatusUnauthorized)
+		return
+	}
+	var user models.User
+	if db == nil || db.Where("uid = ? AND is_active = ?", claims.UserID, true).First(&user).Error != nil {
+		log.Printf("WebSocket 连接失败: 用户不存在或已被停用 (UID %d)", claims.UserID)
 		http.Error(w, "Unauthorized", http.StatusUnauthorized)
 		return
 	}
@@ -199,10 +220,7 @@ func ServeWs(hub *Hub, tokenString string, w http.ResponseWriter, r *http.Reques
 	upgrader := websocket.Upgrader{
 		ReadBufferSize:  1024,
 		WriteBufferSize: 1024,
-		// 允许所有跨域请求（生产环境应该限制域名）
-		CheckOrigin: func(r *http.Request) bool {
-			return true
-		},
+		CheckOrigin:     isSameOrigin,
 	}
 
 	conn, err := upgrader.Upgrade(w, r, nil)
@@ -212,7 +230,7 @@ func ServeWs(hub *Hub, tokenString string, w http.ResponseWriter, r *http.Reques
 	}
 
 	// 3. 创建客户端实例
-	client := NewClient(hub, conn, claims.UserID, string(claims.Role))
+	client := NewClient(hub, conn, user.UID, string(user.Role))
 
 	// 4. 注册到 Hub
 	hub.Register(client)
@@ -220,4 +238,20 @@ func ServeWs(hub *Hub, tokenString string, w http.ResponseWriter, r *http.Reques
 	// 5. 启动读写协程
 	go client.WritePump()
 	go client.ReadPump()
+}
+
+func isSameOrigin(r *http.Request) bool {
+	origin := r.Header.Get("Origin")
+	if origin == "" {
+		return true
+	}
+	originURL, err := url.Parse(origin)
+	if err != nil || originURL.Host == "" {
+		return false
+	}
+	requestHost := r.Header.Get("X-Forwarded-Host")
+	if requestHost == "" {
+		requestHost = r.Host
+	}
+	return strings.EqualFold(originURL.Host, requestHost)
 }

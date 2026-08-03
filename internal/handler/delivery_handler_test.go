@@ -32,8 +32,8 @@ func TestDeliverableWatermarkProtection(t *testing.T) {
 		OrderNo:       orderNo,
 		ClientID:      clientUID,
 		ArtistID:      artistUID,
-		Status:        models.OrderStatusQuoted,      // 未付款状态
-		PaymentStatus: models.PaymentStatusUnpaid,    // 未支付
+		Status:        models.OrderStatusQuoted,   // 未付款状态
+		PaymentStatus: models.PaymentStatusUnpaid, // 未支付
 		OrderType:     "头像约稿",
 		Title:         "测试订单-未付款",
 		Description:   "这是一个测试交付物防白嫖的订单",
@@ -66,8 +66,8 @@ func TestDeliverableWatermarkProtection(t *testing.T) {
 
 	// 解析响应
 	var apiResp struct {
-		Code    int                      `json:"code"`
-		Message string                   `json:"message"`
+		Code    int                         `json:"code"`
+		Message string                      `json:"message"`
 		Data    dto.GetDeliverablesResponse `json:"data"`
 	}
 	err = json.Unmarshal(w.Body.Bytes(), &apiResp)
@@ -134,7 +134,7 @@ func TestDeliverableUnlockAfterPayment(t *testing.T) {
 	// 4. 先验证未付款时看不到原图
 	w1 := testutil.MakeRequest(router, "GET", url, "", clientToken)
 	var resp1 struct {
-		Code int                      `json:"code"`
+		Code int                         `json:"code"`
 		Data dto.GetDeliverablesResponse `json:"data"`
 	}
 	json.Unmarshal(w1.Body.Bytes(), &resp1)
@@ -152,8 +152,8 @@ func TestDeliverableUnlockAfterPayment(t *testing.T) {
 	assert.Equal(t, http.StatusOK, w2.Code, "查看交付物应该成功")
 
 	var apiResp2 struct {
-		Code    int                      `json:"code"`
-		Message string                   `json:"message"`
+		Code    int                         `json:"code"`
+		Message string                      `json:"message"`
 		Data    dto.GetDeliverablesResponse `json:"data"`
 	}
 	json.Unmarshal(w2.Body.Bytes(), &apiResp2)
@@ -161,7 +161,7 @@ func TestDeliverableUnlockAfterPayment(t *testing.T) {
 	// 7. 核心断言：付款后，original_url 必须有值（成功解锁！）
 	deliverableItem := apiResp2.Data.Deliverables[0]
 	assert.NotEmpty(t, deliverableItem.OriginalURL, "【解锁失败】付款后 original_url 必须有值！")
-	assert.Equal(t, "/uploads/originals/paid_original.jpg", deliverableItem.OriginalURL)
+	assert.Equal(t, fmt.Sprintf("/api/v1/deliverables/%d/original", deliverable.ID), deliverableItem.OriginalURL)
 	assert.NotEmpty(t, deliverableItem.WatermarkURL, "水印图 URL 也应该有值")
 
 	t.Logf("✓ 解锁成功：客户已付款，可以看到高清原图！")
@@ -215,8 +215,8 @@ func TestDeliverableArtistCanAlwaysSeeOriginal(t *testing.T) {
 	assert.Equal(t, http.StatusOK, w.Code)
 
 	var apiResp struct {
-		Code    int                      `json:"code"`
-		Message string                   `json:"message"`
+		Code    int                         `json:"code"`
+		Message string                      `json:"message"`
 		Data    dto.GetDeliverablesResponse `json:"data"`
 	}
 	json.Unmarshal(w.Body.Bytes(), &apiResp)
@@ -224,7 +224,7 @@ func TestDeliverableArtistCanAlwaysSeeOriginal(t *testing.T) {
 	// 5. 断言：画师始终能看到原图（即使订单未付款）
 	deliverableItem := apiResp.Data.Deliverables[0]
 	assert.NotEmpty(t, deliverableItem.OriginalURL, "画师应该始终能看到原图")
-	assert.Equal(t, "/uploads/originals/artist_original.jpg", deliverableItem.OriginalURL)
+	assert.Equal(t, fmt.Sprintf("/api/v1/deliverables/%d/original", deliverable.ID), deliverableItem.OriginalURL)
 
 	t.Logf("✓ 画师权限正常：即使订单未付款，画师也能看到原图")
 }

@@ -404,3 +404,32 @@ func (s *AdminService) ReviewArtistApplication(uid int64, req *dto.ReviewArtistA
 
 	return nil
 }
+
+// GetStats 获取管理后台统计数据
+func (s *AdminService) GetStats() (*AdminStatsResponse, error) {
+	var totalUsers, clientUsers, artistUsers, adminUsers, pendingApplications int64
+
+	if err := s.db.Model(&models.User{}).Count(&totalUsers).Error; err != nil {
+		return nil, fmt.Errorf("统计总用户失败: %w", err)
+	}
+	if err := s.db.Model(&models.User{}).Where("role = ?", models.UserRoleClient).Count(&clientUsers).Error; err != nil {
+		return nil, fmt.Errorf("统计普通用户失败: %w", err)
+	}
+	if err := s.db.Model(&models.User{}).Where("role = ?", models.UserRoleArtist).Count(&artistUsers).Error; err != nil {
+		return nil, fmt.Errorf("统计画师失败: %w", err)
+	}
+	if err := s.db.Model(&models.User{}).Where("role = ?", models.UserRoleAdmin).Count(&adminUsers).Error; err != nil {
+		return nil, fmt.Errorf("统计管理员失败: %w", err)
+	}
+	if err := s.db.Model(&models.User{}).Where("artist_status = ?", models.ArtistStatusPending).Count(&pendingApplications).Error; err != nil {
+		return nil, fmt.Errorf("统计待审核申请失败: %w", err)
+	}
+
+	return &AdminStatsResponse{
+		TotalUsers:          totalUsers,
+		ClientUsers:         clientUsers,
+		ArtistUsers:         artistUsers,
+		AdminUsers:          adminUsers,
+		PendingApplications: pendingApplications,
+	}, nil
+}

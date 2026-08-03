@@ -5,7 +5,7 @@ package dto
 // SubmitArtistApplicationRequest 提交画师入驻申请请求
 type SubmitArtistApplicationRequest struct {
 	// 作品集链接列表（至少提供一个）
-	PortfolioURLs []string `json:"portfolio_urls" binding:"required,min=1,max=10,dive,url,max=500"`
+	PortfolioURLs []string `json:"portfolio_urls" binding:"required,min=1,max=10,dive,max=500"`
 	// 申请理由/自我介绍（必填）
 	ApplicationReason string `json:"application_reason" binding:"required,min=10,max=2000"`
 }

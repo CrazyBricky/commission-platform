@@ -10,13 +10,29 @@ import (
 // Init 初始化配置，加载 .env 文件
 // 在 main.go 中首先调用此函数
 func Init() {
-	// 加载 .env 文件（如果存在）
-	// 注意：.env 文件不应提交到 Git，仅用于本地开发
-	if err := godotenv.Load(); err != nil {
+	// 尝试从多个位置加载 .env 文件
+	// 1. 首先尝试当前工作目录（保持向后兼容）
+	// 2. 然后尝试程序所在目录的 .env 文件
+	// 3. 最后尝试 apps/backend/.env（主仓结构）
+	loaded := false
+
+	// 尝试加载当前目录的 .env
+	if err := godotenv.Load(); err == nil {
+		fmt.Println("[INFO] Loaded configuration from .env file")
+		loaded = true
+	}
+
+	// 如果没加载成功，尝试从主仓根目录的 apps/backend/.env 加载
+	if !loaded {
+		if err := godotenv.Load("apps/backend/.env"); err == nil {
+			fmt.Println("[INFO] Loaded configuration from apps/backend/.env")
+			loaded = true
+		}
+	}
+
+	if !loaded {
 		// 生产环境通常使用真实环境变量，.env 文件不存在不是错误
 		fmt.Println("[INFO] .env file not found, using system environment variables")
-	} else {
-		fmt.Println("[INFO] Loaded configuration from .env file")
 	}
 }
 
@@ -38,15 +54,11 @@ type RedisConfig struct {
 	DB       int
 }
 
-// EmailConfig 邮件服务器配置
+// EmailConfig Resend 邮件服务配置
 type EmailConfig struct {
-	SMTPHost     string // SMTP 服务器地址，如：smtp.qq.com
-	SMTPPort     int    // SMTP 端口，如：587
-	SMTPUser     string // 发件人邮箱
-	SMTPPassword string // 邮箱授权码
-	FromName     string // 发件人显示名称
-	FromEmail    string // 发件人邮箱地址
-	EnableTLS    bool   // 是否启用 TLS
+	APIKey    string // Resend API Key，如：re_xxxxxxxx
+	FromEmail string // 发件人邮箱，如：onboarding@resend.dev 或已验证域名
+	FromName  string // 发件人显示名称
 }
 
 // JWTConfig JWT 配置
@@ -55,13 +67,22 @@ type JWTConfig struct {
 	RefreshSecret string // Refresh Token 密钥
 }
 
+// QQConfig QQ互联配置
+type QQConfig struct {
+	AppID       string // QQ应用ID
+	AppKey      string // QQ应用密钥
+	RedirectURI string // QQ登录回调地址
+}
+
 // Config 全局配置
 type Config struct {
-	DB    DBConfig
-	Redis RedisConfig
-	Email EmailConfig
-	JWT   JWTConfig
-	Port  string
+	DB          DBConfig
+	Redis       RedisConfig
+	Email       EmailConfig
+	JWT         JWTConfig
+	QQ          QQConfig
+	Port        string
+	Environment string
 }
 
 // LoadConfig 加载配置（从环境变量）
@@ -83,19 +104,21 @@ func LoadConfig() *Config {
 			DB:       getEnvAsInt("REDIS_DB", 0),
 		},
 		Email: EmailConfig{
-			SMTPHost:     getEnv("SMTP_HOST", "smtp.qq.com"),
-			SMTPPort:     getEnvAsInt("SMTP_PORT", 587),
-			SMTPUser:     getEnv("SMTP_USER", ""),
-			SMTPPassword: getEnv("SMTP_PASSWORD", ""),
-			FromName:     getEnv("EMAIL_FROM_NAME", "约稿平台"),
-			FromEmail:    getEnv("EMAIL_FROM_ADDRESS", ""),
-			EnableTLS:    getEnvAsBool("EMAIL_ENABLE_TLS", true),
+			APIKey:    getEnv("RESEND_API_KEY", ""),
+			FromEmail: getEnv("RESEND_FROM_EMAIL", "onboarding@resend.dev"),
+			FromName:  getEnv("RESEND_FROM_NAME", "约稿平台"),
 		},
 		JWT: JWTConfig{
 			AccessSecret:  getEnv("JWT_ACCESS_SECRET", ""),
 			RefreshSecret: getEnv("JWT_REFRESH_SECRET", ""),
 		},
-		Port: getEnv("SERVER_PORT", "8080"),
+		QQ: QQConfig{
+			AppID:       getEnv("QQ_APP_ID", ""),
+			AppKey:      getEnv("QQ_APP_KEY", ""),
+			RedirectURI: getEnv("QQ_REDIRECT_URI", "http://localhost:8080/api/v1/auth/qq/callback"),
+		},
+		Port:        getEnv("SERVER_PORT", "8080"),
+		Environment: getEnv("APP_ENV", "development"),
 	}
 }
 

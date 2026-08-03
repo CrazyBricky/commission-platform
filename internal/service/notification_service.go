@@ -1,6 +1,7 @@
 package service
 
 import (
+	"errors"
 	"fmt"
 	"time"
 
@@ -58,7 +59,7 @@ func (s *NotificationService) CreateOrderNotification(userUID int64, orderNo str
 		content = fmt.Sprintf("订单 %s 的画师已上传草稿，请查看并确认", orderNo)
 	case models.OrderStatusFinalDelivered:
 		title = "终稿已交付"
-		content = fmt.Sprintf("订单 %s 的画师已上传终稿，请确认并支付尾款", orderNo)
+		content = fmt.Sprintf("订单 %s 的画师已上传终稿，请查看并确认交付内容", orderNo)
 	case models.OrderStatusCompleted:
 		title = "订单已完成"
 		content = fmt.Sprintf("订单 %s 已完成，感谢使用平台", orderNo)
@@ -120,9 +121,11 @@ func (s *NotificationService) GetNotifications(userUID int64, req *dto.GetNotifi
 
 	// 查询未读数量（红点提示）
 	var unreadCount int64
-	s.db.Model(&models.Notification{}).
+	if err := s.db.Model(&models.Notification{}).
 		Where("user_uid = ? AND is_read = ?", userUID, false).
-		Count(&unreadCount)
+		Count(&unreadCount).Error; err != nil {
+		return nil, fmt.Errorf("查询未读通知数量失败: %w", err)
+	}
 
 	// 分页查询通知列表（按时间倒序）
 	var notifications []models.Notification
@@ -181,17 +184,29 @@ func (s *NotificationService) MarkAllRead(userUID int64) (int64, error) {
 
 // MarkAsRead 将单条通知标记为已读
 func (s *NotificationService) MarkAsRead(userUID int64, notificationID uint64) error {
-	result := s.db.Model(&models.Notification{}).
-		Where("id = ? AND user_uid = ?", notificationID, userUID).
-		Update("is_read", true)
-
-	if result.Error != nil {
-		return fmt.Errorf("标记已读失败: %w", result.Error)
+	var notification models.Notification
+	if err := s.db.Where("id = ? AND user_uid = ?", notificationID, userUID).First(&notification).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return fmt.Errorf("通知不存在或无权限")
+		}
+		return fmt.Errorf("查询通知失败: %w", err)
 	}
-
-	if result.RowsAffected == 0 {
-		return fmt.Errorf("通知不存在或无权限")
+	if notification.IsRead {
+		return nil
 	}
-
+	if err := s.db.Model(&notification).Update("is_read", true).Error; err != nil {
+		return fmt.Errorf("标记已读失败: %w", err)
+	}
 	return nil
+}
+
+// CreateOverdueOrderNotification 提醒画师处理长时间未响应的新订单。
+func (s *NotificationService) CreateOverdueOrderNotification(artistUID int64, orderNo string) error {
+	return s.CreateNotification(&dto.CreateNotificationRequest{
+		UserUID:   artistUID,
+		Type:      models.NotificationTypeSystem,
+		Title:     "订单等待处理",
+		Content:   fmt.Sprintf("订单 %s 已提交超过 48 小时，请尽快查看并处理", orderNo),
+		RelatedID: orderNo,
+	})
 }

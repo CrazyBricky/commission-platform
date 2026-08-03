@@ -58,7 +58,6 @@ func (h *Hub) Run() {
 			// 如果该用户已有连接，先关闭旧连接（单点登录）
 			if oldClient, exists := h.clients[client.UserID]; exists {
 				oldClient.Close()
-				delete(h.clients, client.UserID)
 			}
 			h.clients[client.UserID] = client
 			h.mu.Unlock()
@@ -67,7 +66,7 @@ func (h *Hub) Run() {
 		case client := <-h.unregister:
 			// 注销客户端
 			h.mu.Lock()
-			if _, exists := h.clients[client.UserID]; exists {
+			if current, exists := h.clients[client.UserID]; exists && current == client {
 				delete(h.clients, client.UserID)
 				client.Close()
 			}
@@ -182,7 +181,7 @@ func (h *Hub) GetOnlineUsers() []int64 {
 func (h *Hub) SendChatMessage(threadID uint64, targetUserID int64, msg *dto.ChatMessageResponse) {
 	// 构建 WebSocket 消息
 	wsMsg := dto.WSMessage{
-		Type:    dto.WSMessageTypeChat,
+		Type: dto.WSMessageTypeChat,
 		Payload: dto.WSChatPayload{
 			ThreadID:    threadID,
 			MessageID:   uint64(msg.MessageID),

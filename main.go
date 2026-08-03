@@ -62,20 +62,20 @@ func main() {
 	log.Println("✅ Redis 连接成功！")
 
 	// ==================== 初始化邮件服务 ====================
-	if cfg.Email.SMTPUser != "" && cfg.Email.SMTPPassword != "" {
+	if cfg.Email.APIKey != "" {
 		email.SetConfig(&email.Config{
-			SMTPHost:     cfg.Email.SMTPHost,
-			SMTPPort:     cfg.Email.SMTPPort,
-			SMTPUser:     cfg.Email.SMTPUser,
-			SMTPPassword: cfg.Email.SMTPPassword,
-			FromName:     cfg.Email.FromName,
-			FromEmail:    cfg.Email.FromEmail,
-			EnableTLS:    cfg.Email.EnableTLS,
-			Timeout:      10 * time.Second,
+			APIKey:    cfg.Email.APIKey,
+			FromEmail: cfg.Email.FromEmail,
+			FromName:  cfg.Email.FromName,
+			Timeout:   10 * time.Second,
 		})
-		log.Printf("📧 邮件服务已配置: %s@%s:%d", cfg.Email.SMTPUser, cfg.Email.SMTPHost, cfg.Email.SMTPPort)
+		log.Printf("📧 邮件服务已配置: Resend API (from=%s)", cfg.Email.FromEmail)
 	} else {
-		log.Println("⚠️ 邮件服务未配置（缺少 SMTP_USER 或 SMTP_PASSWORD），验证码将输出到控制台")
+		if cfg.Environment == "production" {
+			log.Fatal("❌ 生产环境必须配置 RESEND_API_KEY")
+		}
+		email.SetConsoleMode(true)
+		log.Println("⚠️ 邮件服务未配置（缺少 RESEND_API_KEY），验证码将输出到控制台")
 	}
 
 	// ==================== 初始化 WebSocket Hub ====================
@@ -100,7 +100,7 @@ func main() {
 	orderHandler := handler.NewOrderHandler(orderService)
 	
 	// 个人中心服务
-	meService := service.NewMeService(db)
+	meService := service.NewMeService(db, rdb, cfg)
 	meHandler := handler.NewMeHandler(meService)
 	
 	// 站点配置服务
@@ -108,11 +108,11 @@ func main() {
 	siteConfigHandler := handler.NewSiteConfigHandler(siteConfigService)
 	
 	// 聊天服务
-	chatService := service.NewChatService(db)
+	chatService := service.NewChatService(db, hub)
 	chatHandler := handler.NewChatHandler(chatService)
 	
 	// 文件上传服务（Stage 8 新增）
-	uploadService := service.NewUploadService("/uploads")
+	uploadService := service.NewUploadService("/uploads/files", db, rdb)
 	uploadHandler := handler.NewUploadHandler(uploadService)
 
 	// 交付物服务（注入通知服务用于埋点）
@@ -138,7 +138,7 @@ func main() {
 	artistHandler := handler.NewArtistHandler(db)
 
 	// ==================== 初始化定时任务引擎 ====================
-	cronManager := cron.NewCronManager(db, rdb)
+	cronManager := cron.NewCronManager(db, rdb, notificationService)
 	if err := cronManager.InitCronJobs(); err != nil {
 		log.Fatalf("❌ 定时任务初始化失败: %v", err)
 	}
@@ -147,10 +147,9 @@ func main() {
 	// ==================== 初始化 Gin 服务 ====================
 	r := gin.Default()
 
-	// 静态文件服务（Stage 8 新增）：让前端能直接访问上传的文件
-	// 访问路径: /uploads/filename -> 本地文件 ./uploads/filename
-	r.Static("/uploads", "./uploads")
-	log.Println("📁 静态文件服务已配置: /uploads -> ./uploads")
+	// 静态文件服务：让前端能直接访问上传的文件与水印图
+	registerPublicUploadRoutes(r, service.UploadDir, service.WatermarkDir)
+	log.Println("📁 静态文件服务已配置: /uploads/files, /uploads/watermarks")
 
 	// 健康检查接口
 	r.GET("/health", func(c *gin.Context) {
@@ -170,13 +169,28 @@ func main() {
 		auth := apiV1.Group("/auth")
 		{
 			auth.POST("/email/send-code", authHandler.SendEmailCode)
-			auth.POST("/register-or-login", authHandler.RegisterOrLogin)
-			auth.POST("/login/password", authHandler.PasswordLogin) // 多维密码登录
+			auth.POST("/verify-code", authHandler.VerifyCode)
+			auth.POST("/login-by-code", authHandler.LoginByCode)
+			auth.POST("/login-by-password", authHandler.LoginByPassword)
 			auth.POST("/refresh", authHandler.RefreshToken)
+
+			// QQ登录
+			auth.GET("/qq/auth-url", meHandler.QQAuthURL)  // 获取QQ授权URL
+			auth.GET("/qq/callback", meHandler.QQCallback) // QQ登录回调
+
+			// 兼容旧接口（已废弃）
+			auth.POST("/register-or-login", authHandler.LoginByCode)  // 旧接口映射到新接口
+			auth.POST("/login/password", authHandler.LoginByPassword) // 旧接口映射到新接口
 		}
 		
 		// 订单查询（公开，但挂可选认证：当事人/管理员返回完整数据，游客返回脱敏数据）
 		apiV1.GET("/orders/:order_no", middleware.OptionalAuthMiddleware(), orderHandler.GetOrderByOrderNo)
+
+		// 委托列表查询（公开 - 供游客浏览大厅）
+		apiV1.GET("/commissions", orderHandler.GetPublicCommissions)
+
+		// 聊天附件下载（公开组注册，handler 内手工鉴权，支持 ?token= 供 <img> 使用）
+		apiV1.GET("/chat/files/:id", chatHandler.DownloadChatFile)
 		
 		// 站点主页配置（公开）
 		apiV1.GET("/site/home", siteConfigHandler.GetSiteHome)
@@ -228,6 +242,7 @@ func main() {
 			// 交付物管理（防白嫖核心功能）
 			authorized.POST("/orders/:order_no/deliverables", deliverableHandler.UploadDeliverable)
 			authorized.GET("/orders/:order_no/deliverables", deliverableHandler.GetDeliverables)
+			authorized.GET("/deliverables/:id/original", deliverableHandler.DownloadOriginal)
 			authorized.PATCH("/deliverables/:id/status", deliverableHandler.UpdateDeliverableStatus)
 
 			// 通知系统（站内信与红点）
@@ -244,6 +259,8 @@ func main() {
 			
 			// 聊天相关
 			authorized.POST("/chat/threads", chatHandler.CreateOrGetThread)
+			authorized.GET("/chat/threads", chatHandler.GetThreads)
+			authorized.POST("/chat/threads/:id/clear", chatHandler.ClearHistory)
 			authorized.POST("/chat/messages", chatHandler.SendMessage)
 			authorized.GET("/chat/messages", chatHandler.GetMessages)
 			authorized.POST("/chat/read", chatHandler.MarkAsRead)
@@ -256,6 +273,7 @@ func main() {
 			
 			// ==================== Stage 8 新增：文件上传 ====================
 			authorized.POST("/upload", uploadHandler.UploadFile)
+			authorized.POST("/upload/avatar", uploadHandler.UploadAvatar)
 
 			// ==================== 画师入驻申请 ====================
 			authorized.POST("/me/artist-application", meHandler.SubmitArtistApplication)
@@ -324,6 +342,7 @@ func main() {
 			admin.Use(middleware.AdminRequired())
 			{
 				// 用户管理
+				admin.GET("/stats", adminHandler.GetStats)
 				admin.GET("/users", adminHandler.GetUsers)
 				admin.PATCH("/users/:uid/role", adminHandler.UpdateUserRole)
 				admin.PATCH("/users/:uid/slug", adminHandler.UpdateUserSlug)
@@ -347,7 +366,7 @@ func main() {
 				c.JSON(http.StatusUnauthorized, gin.H{"error": "缺少 token 参数"})
 				return
 			}
-			websocket.ServeWs(hub, token, c.Writer, c.Request)
+			websocket.ServeWs(hub, db, token, c.Writer, c.Request)
 		})
 	}
 
@@ -381,4 +400,10 @@ func main() {
 	}
 
 	log.Println("✅ 服务器已优雅关闭")
+}
+
+// registerPublicUploadRoutes 注册上传文件的公开静态访问路由
+func registerPublicUploadRoutes(r *gin.Engine, uploadDir, watermarkDir string) {
+	r.StaticFS("/uploads/files", gin.Dir(uploadDir, false))
+	r.StaticFS("/uploads/watermarks", gin.Dir(watermarkDir, false))
 }

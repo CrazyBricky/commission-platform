@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"errors"
 	"log"
 
 	"github.com/crizybrick/commission-platform/internal/dto"
@@ -24,6 +25,7 @@ func NewSiteConfigHandler(siteConfigService *service.SiteConfigService) *SiteCon
 // UpdateSiteConfig 更新站点 DIY 配置（仅管理员）
 // PATCH /api/v1/artist/site-config
 // 注：路由路径保持不变（前端已使用该路径），仅收紧 handler 内角色判断
+
 func (h *SiteConfigHandler) UpdateSiteConfig(c *gin.Context) {
 	// 从 JWT Context 获取用户角色
 	userRoleStr, exists := middleware.GetUserRole(c)
@@ -33,6 +35,7 @@ func (h *SiteConfigHandler) UpdateSiteConfig(c *gin.Context) {
 	}
 
 	// 校验角色必须是 ADMIN（站点配置为全站主题，画师不可修改）
+
 	userRole := models.UserRole(userRoleStr)
 	if userRole != models.UserRoleAdmin {
 		response.Error(c, 403, 403, "权限不足，仅管理员可更新站点配置")
@@ -50,12 +53,16 @@ func (h *SiteConfigHandler) UpdateSiteConfig(c *gin.Context) {
 	resp, err := h.siteConfigService.UpdateSiteConfig(&req)
 	if err != nil {
 		log.Printf("[UpdateSiteConfig] 错误: %v", err)
-		
+		if errors.Is(err, service.ErrInvalidSiteConfig) {
+			response.BadRequest(c, err.Error())
+			return
+		}
+
 		if err.Error() == "站点配置不存在" {
 			response.NotFound(c, "站点配置不存在")
 			return
 		}
-		
+
 		response.InternalError(c, "更新站点配置失败，请稍后重试")
 		return
 	}
@@ -70,12 +77,12 @@ func (h *SiteConfigHandler) GetSiteHome(c *gin.Context) {
 	resp, err := h.siteConfigService.GetSiteHome()
 	if err != nil {
 		log.Printf("[GetSiteHome] 错误: %v", err)
-		
+
 		if err.Error() == "站点配置不存在" {
 			response.NotFound(c, "站点配置不存在")
 			return
 		}
-		
+
 		response.InternalError(c, "获取站点配置失败，请稍后重试")
 		return
 	}
@@ -104,12 +111,12 @@ func (h *SiteConfigHandler) GetFullSiteConfig(c *gin.Context) {
 	resp, err := h.siteConfigService.GetFullSiteConfig()
 	if err != nil {
 		log.Printf("[GetFullSiteConfig] 错误: %v", err)
-		
+
 		if err.Error() == "站点配置不存在" {
 			response.NotFound(c, "站点配置不存在")
 			return
 		}
-		
+
 		response.InternalError(c, "获取站点配置失败，请稍后重试")
 		return
 	}

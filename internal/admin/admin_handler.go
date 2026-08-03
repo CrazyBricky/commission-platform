@@ -312,3 +312,16 @@ func (h *AdminHandler) ReviewArtistApplication(c *gin.Context) {
 		Message: "画师入驻申请" + actionText,
 	})
 }
+
+// GetStats 获取管理后台统计数据
+// GET /api/v1/admin/stats
+func (h *AdminHandler) GetStats(c *gin.Context) {
+	resp, err := h.adminService.GetStats()
+	if err != nil {
+		log.Printf("[GetStats] 错误: %v", err)
+		response.InternalError(c, "获取统计数据失败")
+		return
+	}
+
+	response.Success(c, resp)
+}

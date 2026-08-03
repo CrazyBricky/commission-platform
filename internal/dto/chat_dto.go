@@ -1,15 +1,24 @@
 package dto
 
 import (
+	"fmt"
+	"net/url"
+	"path"
+	"strings"
+
 	"github.com/crizybrick/commission-platform/internal/models"
 )
+
+const maxChatFileSize int64 = 10 * 1024 * 1024
 
 // ==================== 创建/获取聊天线程 ====================
 
 // CreateOrGetThreadRequest 创建或获取聊天线程请求
 type CreateOrGetThreadRequest struct {
-	// 关联订单ID（必填）
-	OrderID uint64 `json:"order_id" binding:"required,gt=0"`
+	// 关联订单ID（与画师ID二选一）
+	OrderID uint64 `json:"order_id" binding:"omitempty,gt=0"`
+	// 画师ID（用于无订单的私信场景）
+	ArtistID int64 `json:"artist_id" binding:"omitempty,gt=0"`
 }
 
 // ChatThreadResponse 聊天线程响应
@@ -28,6 +37,9 @@ type ChatThreadResponse struct {
 
 	// 未读数（根据当前用户角色返回对应的未读数）
 	UnreadCount int `json:"unread_count"`
+
+	// 对方用户昵称（便于前端展示）
+	OtherUserName string `json:"other_user_name,omitempty"`
 
 	CreatedAt string `json:"created_at"`
 }
@@ -52,19 +64,57 @@ type SendMessageRequest struct {
 	FileSize *int64  `json:"file_size,omitempty" binding:"omitempty,gte=0"`
 }
 
+// Validate enforces the contract between uploaded files and chat messages.
+func (r *SendMessageRequest) Validate() error {
+	switch r.MessageType {
+	case models.MessageTypeText:
+		if strings.TrimSpace(r.Content) == "" {
+			return fmt.Errorf("文本消息不能为空")
+		}
+		if r.FileName != nil || r.FileSize != nil {
+			return fmt.Errorf("文本消息不能包含文件信息")
+		}
+	case models.MessageTypeFile:
+		if !isAllowedChatFileURL(r.Content) {
+			return fmt.Errorf("附件地址不合法")
+		}
+		if r.FileName == nil || strings.TrimSpace(*r.FileName) == "" {
+			return fmt.Errorf("附件名称不能为空")
+		}
+		if r.FileSize == nil || *r.FileSize <= 0 || *r.FileSize > maxChatFileSize {
+			return fmt.Errorf("附件大小必须在 1 字节到 10MB 之间")
+		}
+	default:
+		return fmt.Errorf("不支持的消息类型")
+	}
+	return nil
+}
+
+func isAllowedChatFileURL(raw string) bool {
+	parsed, err := url.Parse(raw)
+	if err != nil || raw == "" || parsed.IsAbs() || parsed.Scheme != "" || parsed.Host != "" || parsed.User != nil || parsed.RawQuery != "" || parsed.Fragment != "" {
+		return false
+	}
+	decodedPath, err := url.PathUnescape(parsed.EscapedPath())
+	if err != nil || decodedPath != parsed.Path || path.Clean(decodedPath) != decodedPath {
+		return false
+	}
+	return isAllowedUploadedFilePath(decodedPath)
+}
+
 // ChatMessageResponse 消息响应
 type ChatMessageResponse struct {
-	MessageID    uint64         `json:"message_id"` // 消息表自增ID
-	ThreadID     uint64         `json:"thread_id"`
-	SenderID     int64          `json:"sender_id"` // 使用UID（int64）
-	SenderName   string         `json:"sender_name"`
-	SenderAvatar string         `json:"sender_avatar,omitempty"`
+	MessageID    uint64             `json:"message_id"` // 消息表自增ID
+	ThreadID     uint64             `json:"thread_id"`
+	SenderID     int64              `json:"sender_id"` // 使用UID（int64）
+	SenderName   string             `json:"sender_name"`
+	SenderAvatar string             `json:"sender_avatar,omitempty"`
 	MessageType  models.MessageType `json:"message_type"`
-	Content      string         `json:"content"`
-	FileName     string         `json:"file_name,omitempty"`
-	FileSize     int64          `json:"file_size,omitempty"`
-	IsRead       bool           `json:"is_read"`
-	CreatedAt    string         `json:"created_at"`
+	Content      string             `json:"content"`
+	FileName     string             `json:"file_name,omitempty"`
+	FileSize     int64              `json:"file_size,omitempty"`
+	IsRead       bool               `json:"is_read"`
+	CreatedAt    string             `json:"created_at"`
 }
 
 // ==================== 获取消息列表 ====================
@@ -79,6 +129,8 @@ type GetMessagesRequest struct {
 	PageSize int `form:"page_size" binding:"omitempty,gte=1,lte=50"`
 	// 最后消息ID（用于增量拉取新消息）
 	LastMessageID *uint64 `form:"last_message_id,omitempty" binding:"omitempty,gt=0"`
+	// 更早消息ID（用于向前翻页）
+	BeforeMessageID *uint64 `form:"before_message_id,omitempty" binding:"omitempty,gt=0"`
 }
 
 // SetDefaults 设置默认值
@@ -148,4 +200,11 @@ type WSOrderPayload struct {
 // MarkAsReadRequest 标记消息已读请求
 type MarkAsReadRequest struct {
 	ThreadID uint64 `json:"thread_id" binding:"required,gt=0"`
+}
+
+// ==================== 获取会话列表 ====================
+
+// GetThreadsResponse 获取会话列表响应
+type GetThreadsResponse struct {
+	Threads []ChatThreadResponse `json:"threads"`
 }

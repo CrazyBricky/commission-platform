@@ -91,3 +91,14 @@ type AdminUserListResponse struct {
 type DeleteUserResponse struct {
 	Message string `json:"message"`
 }
+
+// ==================== 管理后台统计 ====================
+
+// AdminStatsResponse 管理后台统计数据
+type AdminStatsResponse struct {
+	TotalUsers          int64 `json:"total_users"`
+	ClientUsers         int64 `json:"client_users"`
+	ArtistUsers         int64 `json:"artist_users"`
+	AdminUsers          int64 `json:"admin_users"`
+	PendingApplications int64 `json:"pending_applications"`
+}

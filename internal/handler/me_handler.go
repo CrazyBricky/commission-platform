@@ -1,8 +1,10 @@
 package handler
 
 import (
+	"fmt"
 	"log"
 	"net/http"
+	"strconv"
 	"unicode/utf8"
 
 	"github.com/crizybrick/commission-platform/internal/dto"
@@ -291,4 +293,79 @@ func (h *MeHandler) SubmitArtistApplication(c *gin.Context) {
 	response.SuccessWithMessage(c, "申请提交成功", &dto.SubmitArtistApplicationResponse{
 		Message: "您的画师入驻申请已提交，请耐心等待审核",
 	})
+}
+
+// ==================== QQ 登录/绑定 ====================
+
+// QQAuthURL 获取QQ授权URL
+// GET /api/v1/auth/qq/auth-url
+func (h *MeHandler) QQAuthURL(c *gin.Context) {
+	// 检查是否是绑定操作（已登录用户）
+	bindUserID := int64(0)
+	if userID, exists := middleware.GetUserID(c); exists {
+		bindUserID = userID
+	}
+
+	// 生成state（包含绑定标记）
+	state := "login"
+	if bindUserID > 0 {
+		state = "bind_" + strconv.FormatInt(bindUserID, 10)
+	}
+
+	authURL := h.meService.QQAuthURL(state)
+
+	response.Success(c, &dto.QQAuthURLResponse{
+		AuthURL: authURL,
+	})
+}
+
+// QQCallback QQ登录回调
+// GET /api/v1/auth/qq/callback
+func (h *MeHandler) QQCallback(c *gin.Context) {
+	var req dto.QQCallbackRequest
+	if err := c.ShouldBindQuery(&req); err != nil {
+		response.BadRequest(c, "缺少授权码")
+		return
+	}
+
+	// 解析state判断是登录还是绑定
+	bindUserID := int64(0)
+	if len(req.State) > 5 && req.State[:5] == "bind_" {
+		// 绑定操作
+		id, err := strconv.ParseInt(req.State[5:], 10, 64)
+		if err == nil {
+			bindUserID = id
+		}
+	}
+
+	// 调用Service处理回调
+	resp, err := h.meService.QQCallback(req.Code, bindUserID)
+	if err != nil {
+		log.Printf("[QQCallback] 错误: %v", err)
+
+		errMsg := err.Error()
+		switch {
+		case errMsg == "该QQ账号已被其他用户绑定":
+			response.Error(c, http.StatusConflict, 409, errMsg)
+		default:
+			response.InternalError(c, "QQ登录失败: "+errMsg)
+		}
+		return
+	}
+
+	// 如果是绑定操作，返回绑定成功
+	if bindUserID > 0 {
+		response.SuccessWithMessage(c, "QQ绑定成功", &dto.QQBindResponse{
+			Message:  "QQ账号绑定成功",
+			QQOpenID: fmt.Sprintf("%d", resp.User.UID),
+		})
+		return
+	}
+
+	// 登录操作，返回用户信息
+	message := "登录成功"
+	if resp.IsNewUser {
+		message = "注册并登录成功"
+	}
+	response.SuccessWithMessage(c, message, resp)
 }

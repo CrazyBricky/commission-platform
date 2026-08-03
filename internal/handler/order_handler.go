@@ -2,6 +2,8 @@ package handler
 
 import (
 	"log"
+	"net/http"
+	"strings"
 
 	"github.com/crizybrick/commission-platform/internal/dto"
 	"github.com/crizybrick/commission-platform/internal/middleware"
@@ -30,6 +32,11 @@ func (h *OrderHandler) SubmitCommission(c *gin.Context) {
 		response.Unauthorized(c, "未登录或登录已过期")
 		return
 	}
+	role, exists := middleware.GetUserRole(c)
+	if !exists || models.UserRole(role) != models.UserRoleClient {
+		response.Error(c, http.StatusForbidden, 403, "只有委托方账号可以提交委托")
+		return
+	}
 
 	var req dto.SubmitCommissionRequest
 
@@ -38,13 +45,17 @@ func (h *OrderHandler) SubmitCommission(c *gin.Context) {
 		response.BadRequest(c, "请求参数错误: "+err.Error())
 		return
 	}
+	if err := req.ValidateReferences(); err != nil {
+		response.BadRequest(c, err.Error())
+		return
+	}
 
 	// 调用Service层处理业务逻辑
 	resp, err := h.orderService.SubmitCommission(&req, clientID)
 	if err != nil {
 		// 记录详细错误日志
 		log.Printf("[SubmitCommission] 错误: %v", err)
-		
+
 		// 根据错误类型返回不同的响应
 		errMsg := err.Error()
 		switch {
@@ -75,8 +86,11 @@ func (h *OrderHandler) GetOrderByOrderNo(c *gin.Context) {
 		return
 	}
 
-	// 调用Service层查询
-	resp, err := h.orderService.GetOrderByOrderNo(req.OrderNo)
+	viewerID, _ := middleware.GetUserID(c)
+	viewerRole, _ := middleware.GetUserRole(c)
+
+	// 调用Service层查询。游客只能获得脱敏后的公开进度。
+	resp, err := h.orderService.GetOrderByOrderNo(req.OrderNo, viewerID, models.UserRole(viewerRole))
 	if err != nil {
 		log.Printf("[GetOrderByOrderNo] 错误: %v", err)
 
@@ -92,6 +106,21 @@ func (h *OrderHandler) GetOrderByOrderNo(c *gin.Context) {
 	// 非当事人且非管理员（含游客）：返回脱敏版本
 	if !isOrderParticipant(c, resp) {
 		maskOrderDetail(resp)
+	}
+
+	// 返回成功响应
+	response.Success(c, resp)
+}
+
+// GetPublicCommissions 获取公开的委托列表（游客可浏览）
+// GET /api/v1/commissions
+func (h *OrderHandler) GetPublicCommissions(c *gin.Context) {
+	// 调用Service层获取公开的委托列表
+	resp, err := h.orderService.GetPublicCommissions()
+	if err != nil {
+		log.Printf("[GetPublicCommissions] 错误: %v", err)
+		response.InternalError(c, "获取委托列表失败，请稍后重试")
+		return
 	}
 
 	// 返回成功响应
@@ -137,12 +166,14 @@ func maskNickname(nickname string) string {
 // PATCH /api/v1/orders/:order_no/status
 func (h *OrderHandler) UpdateOrderStatus(c *gin.Context) {
 	var req dto.UpdateOrderStatusRequest
+	var pathReq dto.GetOrderRequest
 
 	// 绑定URL参数（order_no）
-	if err := c.ShouldBindUri(&req); err != nil {
+	if err := c.ShouldBindUri(&pathReq); err != nil {
 		response.BadRequest(c, "订单号格式错误: "+err.Error())
 		return
 	}
+	req.OrderNo = pathReq.OrderNo
 
 	// 绑定JSON请求体
 	if err := c.ShouldBindJSON(&req); err != nil {
@@ -161,16 +192,18 @@ func (h *OrderHandler) UpdateOrderStatus(c *gin.Context) {
 	resp, err := h.orderService.UpdateOrderStatus(&req, operatorID)
 	if err != nil {
 		log.Printf("[UpdateOrderStatus] 错误: %v", err)
-		
+
 		// 根据错误类型返回不同响应
 		errMsg := err.Error()
 		switch {
 		case errMsg == "订单不存在或版本已过期，请刷新后重试" || errMsg == "订单已被其他人修改，请刷新后重试":
 			response.Error(c, 409, 409, errMsg) // 409 Conflict 乐观锁冲突
-		case errMsg == "非法的状态流转":
+		case strings.HasPrefix(errMsg, "非法的状态流转"):
 			response.BadRequest(c, errMsg)
-		case errMsg == "报价金额必须大于0" || errMsg == "最终成交价必须大于0" || errMsg == "取消订单必须填写原因":
+		case errMsg == "报价金额必须大于0" || errMsg == "订单尚未报价" || errMsg == "最终成交价必须与画师报价一致" || errMsg == "取消订单必须填写原因":
 			response.BadRequest(c, errMsg)
+		case strings.HasPrefix(errMsg, "无权操作"):
+			response.Error(c, http.StatusForbidden, 403, errMsg)
 		default:
 			response.InternalError(c, "更新订单状态失败，请稍后重试")
 		}
@@ -184,12 +217,14 @@ func (h *OrderHandler) UpdateOrderStatus(c *gin.Context) {
 // PATCH /api/v1/orders/:order_no/payment
 func (h *OrderHandler) UpdatePayment(c *gin.Context) {
 	var req dto.UpdatePaymentRequest
+	var pathReq dto.GetOrderRequest
 
 	// 绑定URL参数（order_no）
-	if err := c.ShouldBindUri(&req); err != nil {
+	if err := c.ShouldBindUri(&pathReq); err != nil {
 		response.BadRequest(c, "订单号格式错误: "+err.Error())
 		return
 	}
+	req.OrderNo = pathReq.OrderNo
 
 	// 绑定JSON请求体
 	if err := c.ShouldBindJSON(&req); err != nil {
@@ -197,17 +232,29 @@ func (h *OrderHandler) UpdatePayment(c *gin.Context) {
 		return
 	}
 
+	operatorID, exists := middleware.GetUserID(c)
+	if !exists {
+		response.Unauthorized(c, "未登录或登录已过期")
+		return
+	}
+
 	// 调用Service层更新支付记录
-	resp, err := h.orderService.UpdatePayment(&req)
+	resp, err := h.orderService.UpdatePayment(&req, operatorID)
 	if err != nil {
 		log.Printf("[UpdatePayment] 错误: %v", err)
-		
+
 		errMsg := err.Error()
 		switch {
 		case errMsg == "订单不存在":
 			response.NotFound(c, errMsg)
 		case errMsg == "订单已取消，无法更新支付记录":
 			response.BadRequest(c, errMsg)
+		case errMsg == "订单尚未确认最终价格" || errMsg == "支付金额超过订单待付金额" || errMsg == "支付流水号已存在且金额不一致":
+			response.BadRequest(c, errMsg)
+		case strings.HasPrefix(errMsg, "无权操作"):
+			response.Error(c, http.StatusForbidden, 403, errMsg)
+		case errMsg == "支付记录已被其他请求更新，请重试":
+			response.Error(c, http.StatusConflict, 409, errMsg)
 		default:
 			response.InternalError(c, "更新支付记录失败，请稍后重试")
 		}

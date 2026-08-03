@@ -1,9 +1,10 @@
 package jwt
 
 import (
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
-	"os"
 	"time"
 
 	"github.com/crizybrick/commission-platform/internal/models"
@@ -18,24 +19,29 @@ type TokenConfig struct {
 	RefreshTokenExpiry time.Duration // RefreshToken 有效期（长）
 }
 
-// getSecretFromEnv 从环境变量获取密钥，如果不存在则使用默认值
-// 生产环境必须设置 JWT_ACCESS_SECRET 和 JWT_REFRESH_SECRET
-func getSecretFromEnv(key, defaultValue string) string {
-	if value := os.Getenv(key); value != "" {
-		return value
-	}
-	return defaultValue
-}
-
-// DefaultConfig 默认配置
-// 密钥优先从环境变量读取，如果未设置则使用默认值（仅用于开发环境）
+// DefaultConfig 保留给单元测试使用；实际服务启动时必须调用 Configure。
 var DefaultConfig = &TokenConfig{
-	AccessTokenSecret: getSecretFromEnv("JWT_ACCESS_SECRET", 
-		"commission-platform-access-secret-key-2024"),
-	RefreshTokenSecret: getSecretFromEnv("JWT_REFRESH_SECRET", 
-		"commission-platform-refresh-secret-key-2024"),
+	AccessTokenSecret:  "commission-platform-access-secret-key-2024",
+	RefreshTokenSecret: "commission-platform-refresh-secret-key-2024",
 	AccessTokenExpiry:  2 * time.Hour,      // AccessToken 2小时有效期
 	RefreshTokenExpiry: 7 * 24 * time.Hour, // RefreshToken 7天有效期
+}
+
+// Configure 在配置文件加载后注入服务实际使用的 JWT 密钥。
+func Configure(accessSecret, refreshSecret string) error {
+	if len(accessSecret) < 32 || len(refreshSecret) < 32 {
+		return errors.New("JWT_ACCESS_SECRET 和 JWT_REFRESH_SECRET 必须至少为 32 个字符")
+	}
+	if accessSecret == refreshSecret {
+		return errors.New("Access Token 与 Refresh Token 必须使用不同密钥")
+	}
+	DefaultConfig = &TokenConfig{
+		AccessTokenSecret:  accessSecret,
+		RefreshTokenSecret: refreshSecret,
+		AccessTokenExpiry:  2 * time.Hour,
+		RefreshTokenExpiry: 7 * 24 * time.Hour,
+	}
+	return nil
 }
 
 // CustomClaims 自定义 JWT Claims
@@ -62,6 +68,10 @@ func GenerateTokenPair(userID int64, role models.UserRole, config *TokenConfig) 
 	}
 
 	now := time.Now()
+	refreshJTI, err := generateJTI()
+	if err != nil {
+		return nil, fmt.Errorf("生成 RefreshToken 标识失败: %w", err)
+	}
 
 	// 生成 AccessToken
 	accessClaims := CustomClaims{
@@ -94,7 +104,7 @@ func GenerateTokenPair(userID int64, role models.UserRole, config *TokenConfig) 
 			NotBefore: jwt.NewNumericDate(now),
 			Issuer:    "commission-platform",
 			Subject:   fmt.Sprintf("%d", userID),
-			ID:        generateJTI(), // RefreshToken 唯一标识，用于轮换时使旧 Token 失效
+			ID:        refreshJTI,
 		},
 	}
 
@@ -144,11 +154,11 @@ func ParseAccessToken(tokenString string, config *TokenConfig) (*CustomClaims, e
 
 	token, err := jwt.ParseWithClaims(tokenString, &CustomClaims{}, func(token *jwt.Token) (interface{}, error) {
 		// 验证签名方法
-		if _, ok := token.Method.(*jwt.SigningMethodHMAC); !ok {
+		if token.Method != jwt.SigningMethodHS256 {
 			return nil, fmt.Errorf("意外的签名方法: %v", token.Header["alg"])
 		}
 		return []byte(config.AccessTokenSecret), nil
-	})
+	}, jwt.WithValidMethods([]string{jwt.SigningMethodHS256.Alg()}), jwt.WithIssuer("commission-platform"), jwt.WithExpirationRequired())
 
 	if err != nil {
 		if errors.Is(err, jwt.ErrTokenExpired) {
@@ -175,11 +185,11 @@ func ParseRefreshToken(tokenString string, config *TokenConfig) (*CustomClaims, 
 	}
 
 	token, err := jwt.ParseWithClaims(tokenString, &CustomClaims{}, func(token *jwt.Token) (interface{}, error) {
-		if _, ok := token.Method.(*jwt.SigningMethodHMAC); !ok {
+		if token.Method != jwt.SigningMethodHS256 {
 			return nil, fmt.Errorf("意外的签名方法: %v", token.Header["alg"])
 		}
 		return []byte(config.RefreshTokenSecret), nil
-	})
+	}, jwt.WithValidMethods([]string{jwt.SigningMethodHS256.Alg()}), jwt.WithIssuer("commission-platform"), jwt.WithExpirationRequired())
 
 	if err != nil {
 		if errors.Is(err, jwt.ErrTokenExpired) {
@@ -198,28 +208,15 @@ func ParseRefreshToken(tokenString string, config *TokenConfig) (*CustomClaims, 
 	return nil, errors.New("无效的 refresh token")
 }
 
-// ==================== Token 刷新 ====================
-
-// RefreshToken 使用 RefreshToken 换取新的 Token 对
-func RefreshToken(refreshTokenString string, config *TokenConfig) (*TokenPair, error) {
-	// 1. 解析 RefreshToken
-	claims, err := ParseRefreshToken(refreshTokenString, config)
-	if err != nil {
-		return nil, err
-	}
-
-	// 2. TODO: 这里可以加入 RefreshToken 黑名单检查（从 Redis 查询该 Token 是否已被撤销）
-	// 如果需要实现 Token 轮换（Rotation），可以将旧的 RefreshToken 加入黑名单
-
-	// 3. 生成新的 Token 对
-	return GenerateTokenPair(claims.UserID, claims.Role, config)
-}
-
 // ==================== 辅助函数 ====================
 
-// generateJTI 生成 JWT ID（简化版，使用纳秒时间戳）
-func generateJTI() string {
-	return fmt.Sprintf("%d", time.Now().UnixNano())
+// generateJTI 使用密码学安全随机数生成 Refresh Token 的唯一标识。
+func generateJTI() (string, error) {
+	value := make([]byte, 16)
+	if _, err := rand.Read(value); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(value), nil
 }
 
 // GetTokenExpiry 获取 Token 剩余有效时间（秒）
