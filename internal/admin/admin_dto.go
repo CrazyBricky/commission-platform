@@ -17,6 +17,19 @@ type UpdateUserRoleResponse struct {
 	Message string `json:"message"`
 }
 
+// ==================== 更新用户名录可见性 ====================
+
+// UpdateUserDirectoryRequest 更新用户名录可见性请求
+type UpdateUserDirectoryRequest struct {
+	// 是否在画师名录中展示（必填）
+	DirectoryVisible *bool `json:"directory_visible" binding:"required"`
+}
+
+// UpdateUserDirectoryResponse 更新用户名录可见性响应
+type UpdateUserDirectoryResponse struct {
+	Message string `json:"message"`
+}
+
 // ==================== 黑名单管理 ====================
 
 // AddBlacklistRequest 添加黑名单请求
@@ -67,16 +80,17 @@ type UpdateUserSlugRequest struct {
 
 // AdminUserItem 用户列表项
 type AdminUserItem struct {
-	UID            int64  `json:"uid"`
-	Slug           string `json:"slug"`
-	Role           string `json:"role"`
-	Nickname       string `json:"nickname"`
-	AvatarURL      string `json:"avatar_url,omitempty"`
-	Email          string `json:"email,omitempty"`
-	ArtistVerified bool   `json:"artist_verified"`
-	ArtistStatus   string `json:"artist_status"`
-	IsActive       bool   `json:"is_active"`
-	CreatedAt      string `json:"created_at"`
+	UID              int64  `json:"uid"`
+	Slug             string `json:"slug"`
+	Role             string `json:"role"`
+	Nickname         string `json:"nickname"`
+	AvatarURL        string `json:"avatar_url,omitempty"`
+	Email            string `json:"email,omitempty"`
+	ArtistVerified   bool   `json:"artist_verified"`
+	ArtistStatus     string `json:"artist_status"`
+	DirectoryVisible bool   `json:"directory_visible"`
+	IsActive         bool   `json:"is_active"`
+	CreatedAt        string `json:"created_at"`
 }
 
 // AdminUserListResponse 用户列表响应
@@ -93,7 +107,6 @@ type DeleteUserResponse struct {
 }
 
 // ==================== 管理后台统计 ====================
-
 // AdminStatsResponse 管理后台统计数据
 type AdminStatsResponse struct {
 	TotalUsers          int64 `json:"total_users"`

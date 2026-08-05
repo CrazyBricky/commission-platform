@@ -245,6 +245,7 @@ var allowedFileTypes = map[string]string{
 	"image/png":       ".png",
 	"image/gif":       ".gif",
 	"application/pdf": ".pdf",
+	"application/zip": ".zip",
 	"text/plain":      ".txt",
 }
 

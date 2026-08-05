@@ -11,8 +11,8 @@ import (
 
 // Hub WebSocket 连接管理中心（单机版）
 type Hub struct {
-	// 已注册的客户端映射：userID -> Client
-	clients map[int64]*Client
+	// 已注册的客户端映射：userID -> 该用户的所有连接集合（支持多端同时在线）
+	clients map[int64]map[*Client]struct{}
 
 	// 注册客户端通道
 	register chan *Client
@@ -38,7 +38,7 @@ type BroadcastMessage struct {
 // NewHub 创建 Hub 实例
 func NewHub() *Hub {
 	return &Hub{
-		clients:    make(map[int64]*Client),
+		clients:    make(map[int64]map[*Client]struct{}),
 		register:   make(chan *Client),
 		unregister: make(chan *Client),
 		broadcast:  make(chan *BroadcastMessage),
@@ -53,22 +53,28 @@ func (h *Hub) Run() {
 	for {
 		select {
 		case client := <-h.register:
-			// 注册新客户端
+			// 注册新客户端：同一用户允许多个连接（多标签页/多设备），不关闭旧连接
 			h.mu.Lock()
-			// 如果该用户已有连接，先关闭旧连接（单点登录）
-			if oldClient, exists := h.clients[client.UserID]; exists {
-				oldClient.Close()
+			set, exists := h.clients[client.UserID]
+			if !exists {
+				set = make(map[*Client]struct{})
+				h.clients[client.UserID] = set
 			}
-			h.clients[client.UserID] = client
+			set[client] = struct{}{}
 			h.mu.Unlock()
 			log.Printf("✅ 用户 %d 已连接 WebSocket，当前在线: %d", client.UserID, h.GetOnlineCount())
 
 		case client := <-h.unregister:
-			// 注销客户端
+			// 注销客户端：只移除该连接本身，用户的其他连接保持在线
 			h.mu.Lock()
-			if current, exists := h.clients[client.UserID]; exists && current == client {
-				delete(h.clients, client.UserID)
-				client.Close()
+			if set, exists := h.clients[client.UserID]; exists {
+				if _, ok := set[client]; ok {
+					delete(set, client)
+					if len(set) == 0 {
+						delete(h.clients, client.UserID)
+					}
+					client.Close()
+				}
 			}
 			h.mu.Unlock()
 			log.Printf("❌ 用户 %d 已断开 WebSocket，当前在线: %d", client.UserID, h.GetOnlineCount())
@@ -95,21 +101,27 @@ func (h *Hub) Broadcast(msg *BroadcastMessage) {
 	h.broadcast <- msg
 }
 
-// SendToUser 发送消息给指定用户
+// SendToUser 发送消息给指定用户的所有连接
 // 如果用户不在线，消息将不会被发送（可以在这里接入离线消息存储）
 func (h *Hub) SendToUser(userID int64, message []byte) {
 	h.mu.RLock()
-	client, exists := h.clients[userID]
+	set, exists := h.clients[userID]
+	clients := make([]*Client, 0, len(set))
+	for client := range set {
+		clients = append(clients, client)
+	}
 	h.mu.RUnlock()
 
 	if exists {
-		select {
-		case client.Send <- message:
-			// 消息已放入发送队列
-		default:
-			// 发送通道已满，关闭连接
-			log.Printf("⚠️ 用户 %d 的发送通道已满，关闭连接", userID)
-			h.Unregister(client)
+		for _, client := range clients {
+			select {
+			case client.Send <- message:
+				// 消息已放入发送队列
+			default:
+				// 发送通道已满，关闭该连接
+				log.Printf("⚠️ 用户 %d 的发送通道已满，关闭连接", userID)
+				h.Unregister(client)
+			}
 		}
 	} else {
 		// 用户不在线，可以在这里存储离线消息
@@ -127,11 +139,13 @@ func (h *Hub) SendToUsers(userIDs []int64, message []byte) {
 // handleBroadcast 处理广播消息
 func (h *Hub) handleBroadcast(msg *BroadcastMessage) {
 	if len(msg.TargetUserIDs) == 0 {
-		// 广播给所有在线用户
+		// 广播给所有在线用户的所有连接
 		h.mu.RLock()
 		clients := make([]*Client, 0, len(h.clients))
-		for _, client := range h.clients {
-			clients = append(clients, client)
+		for _, set := range h.clients {
+			for client := range set {
+				clients = append(clients, client)
+			}
 		}
 		h.mu.RUnlock()
 
@@ -148,12 +162,12 @@ func (h *Hub) handleBroadcast(msg *BroadcastMessage) {
 	}
 }
 
-// IsOnline 检查用户是否在线
+// IsOnline 检查用户是否在线（至少有一个活跃连接）
 func (h *Hub) IsOnline(userID int64) bool {
 	h.mu.RLock()
-	_, exists := h.clients[userID]
+	set, exists := h.clients[userID]
 	h.mu.RUnlock()
-	return exists
+	return exists && len(set) > 0
 }
 
 // GetOnlineCount 获取当前在线用户数量

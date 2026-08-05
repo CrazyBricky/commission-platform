@@ -42,12 +42,12 @@ func (h *TodoHandler) GetWorkloadConfig(c *gin.Context) {
 		c.JSON(http.StatusOK, gin.H{
 			"code": 0,
 			"data": gin.H{
-				"max_workload":         3.0,
-				"queue_status":         "可接稿",
-				"queue_desc":           "目前还有委托位空缺，欢迎预约！",
-				"booking_status":       "可预约",
-				"booking_desc":         "剩余可预约日期，点击日历查看详情",
-				"next_available_date":  nil, // 🔥 新增：无自定义预约日期
+				"max_workload":        3.0,
+				"queue_status":        "可接稿",
+				"queue_desc":          "目前还有委托位空缺，欢迎预约！",
+				"booking_status":      "可预约",
+				"booking_desc":        "剩余可预约日期，点击日历查看详情",
+				"next_available_date": nil, // 🔥 新增：无自定义预约日期
 			},
 		})
 		return
@@ -302,9 +302,9 @@ func (h *TodoHandler) SaveDailyNote(c *gin.Context) {
 
 	// 🔥 使用 GORM Clauses 实现 UPSERT，避免并发冲突
 	note := models.DailyNote{
-		ArtistID:  artistID,
-		NoteDate:  noteDate,
-		Content:   req.Content,
+		ArtistID: artistID,
+		NoteDate: noteDate,
+		Content:  req.Content,
 	}
 
 	result := h.db.Clauses(clause.OnConflict{

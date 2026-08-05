@@ -124,7 +124,7 @@ func (h *ArtistAboutHandler) UpdateMyAbout(c *gin.Context) {
 	// 限制板块数量
 	if len(req.Sections) > models.MaxAboutSections {
 		c.JSON(http.StatusBadRequest, gin.H{
-			"code": 400,
+			"code":    400,
 			"message": fmt.Sprintf("关于页面最多只能添加 %d 个板块", models.MaxAboutSections),
 		})
 		return

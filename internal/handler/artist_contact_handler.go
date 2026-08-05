@@ -141,7 +141,7 @@ func (h *ArtistContactHandler) UpdateMyContact(c *gin.Context) {
 	// 限制社交平台数量
 	if len(req.Socials) > models.MaxSocialPlatforms {
 		c.JSON(http.StatusBadRequest, gin.H{
-			"code": 400, 
+			"code":    400,
 			"message": fmt.Sprintf("社交平台最多只能添加 %d 个", models.MaxSocialPlatforms),
 		})
 		return

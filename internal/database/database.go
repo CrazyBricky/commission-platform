@@ -83,6 +83,10 @@ func Migrate(db *gorm.DB) error {
 		&models.Moment{},
 		// 页面DIY配置
 		&models.PageConfig{},
+		// 平台主题预设
+		&models.ThemePreset{},
+		// 平台精选作品
+		&models.PlatformWork{},
 	)
 	if err != nil {
 		return fmt.Errorf("数据库迁移失败: %w", err)
@@ -96,6 +100,11 @@ func Migrate(db *gorm.DB) error {
 	// 创建默认站点配置（如果不存在）
 	if err := initDefaultSiteConfig(db); err != nil {
 		return fmt.Errorf("初始化默认站点配置失败: %w", err)
+	}
+
+	// 初始化平台主题预设（表为空时）
+	if err := SeedThemePresets(db); err != nil {
+		return fmt.Errorf("初始化主题预设失败: %w", err)
 	}
 
 	log.Println("✅ 数据库迁移完成！")
@@ -153,6 +162,36 @@ func initDefaultSiteConfig(db *gorm.DB) error {
 	}
 
 	log.Println("✅ 已创建默认站点配置")
+	return nil
+}
+
+// SeedThemePresets 初始化平台主题预设（仅在表为空时写入，幂等）
+func SeedThemePresets(db *gorm.DB) error {
+	var count int64
+	if err := db.Model(&models.ThemePreset{}).Count(&count).Error; err != nil {
+		return err
+	}
+
+	// 如果已存在预设，跳过
+	if count > 0 {
+		return nil
+	}
+
+	// 字段顺序：主色 / 主色深色 / 次色调 / 强调色 / 浅色背景
+	presets := []models.ThemePreset{
+		{Name: "森林绿", PrimaryColor: "#4A6B4A", PrimaryDark: "#3A563A", SecondaryColor: "#6B8E6B", AccentColor: "#8FAE8F", BgLight: "#F4F7F4", IsActive: true, SortOrder: 1},
+		{Name: "海洋蓝", PrimaryColor: "#2563EB", PrimaryDark: "#1D4ED8", SecondaryColor: "#3B82F6", AccentColor: "#60A5FA", BgLight: "#EFF6FF", IsActive: true, SortOrder: 2},
+		{Name: "樱花粉", PrimaryColor: "#DB2777", PrimaryDark: "#BE185D", SecondaryColor: "#EC4899", AccentColor: "#F472B6", BgLight: "#FDF2F8", IsActive: true, SortOrder: 3},
+		{Name: "紫罗兰", PrimaryColor: "#7C3AED", PrimaryDark: "#6D28D9", SecondaryColor: "#8B5CF6", AccentColor: "#A78BFA", BgLight: "#F5F3FF", IsActive: true, SortOrder: 4},
+		{Name: "薄荷青", PrimaryColor: "#0D9488", PrimaryDark: "#0F766E", SecondaryColor: "#14B8A6", AccentColor: "#2DD4BF", BgLight: "#F0FDFA", IsActive: true, SortOrder: 5},
+		{Name: "日落橙", PrimaryColor: "#EA580C", PrimaryDark: "#C2410C", SecondaryColor: "#F97316", AccentColor: "#FB923C", BgLight: "#FFF7ED", IsActive: true, SortOrder: 6},
+	}
+
+	if err := db.Create(&presets).Error; err != nil {
+		return err
+	}
+
+	log.Println("✅ 已初始化平台主题预设")
 	return nil
 }
 

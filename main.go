@@ -12,7 +12,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/redis/go-redis/v9"
-	
+
 	"github.com/crizybrick/commission-platform/internal/admin"
 	"github.com/crizybrick/commission-platform/internal/config"
 	"github.com/crizybrick/commission-platform/internal/cron"
@@ -32,7 +32,7 @@ var (
 func main() {
 	// 初始化配置（加载 .env 文件）
 	config.Init()
-	
+
 	// 加载配置
 	cfg := config.LoadConfig()
 
@@ -90,27 +90,27 @@ func main() {
 
 	// 用户服务
 	userService := service.NewUserService(db)
-	
+
 	// 认证服务
 	authService := service.NewAuthService(db, rdb)
 	authHandler := handler.NewAuthHandler(authService, userService)
-	
+
 	// 订单服务（注入通知服务用于埋点）
 	orderService := service.NewOrderService(db, userService, notificationService)
 	orderHandler := handler.NewOrderHandler(orderService)
-	
+
 	// 个人中心服务
 	meService := service.NewMeService(db, rdb, cfg)
 	meHandler := handler.NewMeHandler(meService)
-	
+
 	// 站点配置服务
 	siteConfigService := service.NewSiteConfigService(db)
 	siteConfigHandler := handler.NewSiteConfigHandler(siteConfigService)
-	
+
 	// 聊天服务
 	chatService := service.NewChatService(db, hub)
 	chatHandler := handler.NewChatHandler(chatService)
-	
+
 	// 文件上传服务（Stage 8 新增）
 	uploadService := service.NewUploadService("/uploads/files", db, rdb)
 	uploadHandler := handler.NewUploadHandler(uploadService)
@@ -118,7 +118,7 @@ func main() {
 	// 交付物服务（注入通知服务用于埋点）
 	deliverableService := service.NewDeliverableService(db, uploadService, notificationService)
 	deliverableHandler := handler.NewDeliverableHandler(deliverableService)
-	
+
 	// 管理员服务
 	adminService := admin.NewAdminService(db)
 	adminHandler := admin.NewAdminHandler(adminService)
@@ -137,6 +137,10 @@ func main() {
 	pageConfigHandler := handler.NewPageConfigHandler(db)
 	artistHandler := handler.NewArtistHandler(db)
 
+	// 平台公开画廊 / 平台主题预设
+	galleryHandler := handler.NewGalleryHandler(db)
+	themePresetHandler := handler.NewThemePresetHandler(db)
+
 	// ==================== 初始化定时任务引擎 ====================
 	cronManager := cron.NewCronManager(db, rdb, notificationService)
 	if err := cronManager.InitCronJobs(); err != nil {
@@ -151,20 +155,22 @@ func main() {
 	registerPublicUploadRoutes(r, service.UploadDir, service.WatermarkDir)
 	log.Println("📁 静态文件服务已配置: /uploads/files, /uploads/watermarks")
 
-	// 健康检查接口
-	r.GET("/health", func(c *gin.Context) {
+	// 健康检查接口（/healthz 为基础设施约定的兼容别名）
+	healthHandler := func(c *gin.Context) {
 		c.JSON(http.StatusOK, gin.H{
-			"status": "ok",
-			"time":   time.Now().Format(time.RFC3339),
+			"status":           "ok",
+			"time":             time.Now().Format(time.RFC3339),
 			"websocket_online": hub.GetOnlineCount(),
 		})
-	})
+	}
+	r.GET("/health", healthHandler)
+	r.GET("/healthz", healthHandler)
 
 	// API v1 路由组
 	apiV1 := r.Group("/api/v1")
 	{
 		// ==================== 公开路由（无需认证）====================
-		
+
 		// 认证相关
 		auth := apiV1.Group("/auth")
 		{
@@ -182,7 +188,7 @@ func main() {
 			auth.POST("/register-or-login", authHandler.LoginByCode)  // 旧接口映射到新接口
 			auth.POST("/login/password", authHandler.LoginByPassword) // 旧接口映射到新接口
 		}
-		
+
 		// 订单查询（公开，但挂可选认证：当事人/管理员返回完整数据，游客返回脱敏数据）
 		apiV1.GET("/orders/:order_no", middleware.OptionalAuthMiddleware(), orderHandler.GetOrderByOrderNo)
 
@@ -191,7 +197,7 @@ func main() {
 
 		// 聊天附件下载（公开组注册，handler 内手工鉴权，支持 ?token= 供 <img> 使用）
 		apiV1.GET("/chat/files/:id", chatHandler.DownloadChatFile)
-		
+
 		// 站点主页配置（公开）
 		apiV1.GET("/site/home", siteConfigHandler.GetSiteHome)
 
@@ -215,20 +221,24 @@ func main() {
 		// 画师公开列表与详情（无需认证）
 		apiV1.GET("/artists", artistHandler.GetArtists)
 		apiV1.GET("/artists/:uid", artistHandler.GetArtistDetail)
-		
+
+		// 平台公开画廊与主题预设（无需认证）
+		apiV1.GET("/gallery", galleryHandler.GetGallery)
+		apiV1.GET("/theme-presets", themePresetHandler.GetThemePresets)
+
 		// ==================== 需要认证的路由 ====================
 		authorized := apiV1.Group("/")
 		authorized.Use(middleware.AuthMiddleware())
 		{
 			// 提交委托（需登录）
 			authorized.POST("/commissions", orderHandler.SubmitCommission)
-			
+
 			// 订单状态更新
 			authorized.PATCH("/orders/:order_no/status", orderHandler.UpdateOrderStatus)
-			
+
 			// 支付记录更新
 			authorized.PATCH("/orders/:order_no/payment", orderHandler.UpdatePayment)
-			
+
 			// 个人资料（当前登录用户，含 slug；slug 仅管理员可改）
 			authorized.GET("/me", meHandler.GetMe)
 			authorized.PUT("/me", meHandler.UpdateMe)
@@ -250,13 +260,13 @@ func main() {
 			authorized.GET("/me/notifications/unread-count", notificationHandler.GetUnreadCount)
 			authorized.PATCH("/me/notifications/read-all", notificationHandler.MarkAllRead)
 			authorized.PATCH("/me/notifications/:id/read", notificationHandler.MarkAsRead)
-			
+
 			// 站点配置更新（画师/管理员）
 			authorized.PATCH("/artist/site-config", siteConfigHandler.UpdateSiteConfig)
-			
+
 			// 完整站点配置查询（仅管理员）
 			authorized.GET("/admin/site-config", siteConfigHandler.GetFullSiteConfig)
-			
+
 			// 聊天相关
 			authorized.POST("/chat/threads", chatHandler.CreateOrGetThread)
 			authorized.GET("/chat/threads", chatHandler.GetThreads)
@@ -264,13 +274,13 @@ func main() {
 			authorized.POST("/chat/messages", chatHandler.SendMessage)
 			authorized.GET("/chat/messages", chatHandler.GetMessages)
 			authorized.POST("/chat/read", chatHandler.MarkAsRead)
-			
+
 			// ==================== Stage 8 新增：绑定QQ号 ====================
 			authorized.POST("/auth/bind-qq", authHandler.BindQQ)
-			
+
 			// ==================== 设置密码 ====================
 			authorized.POST("/me/password", authHandler.SetPassword)
-			
+
 			// ==================== Stage 8 新增：文件上传 ====================
 			authorized.POST("/upload", uploadHandler.UploadFile)
 			authorized.POST("/upload/avatar", uploadHandler.UploadAvatar)
@@ -336,18 +346,33 @@ func main() {
 				artist.GET("/todo/notes", todoHandler.GetDailyNote)
 				artist.PUT("/todo/notes", todoHandler.SaveDailyNote)
 			}
-			
+
 			// ==================== 管理员专属路由 ====================
 			admin := authorized.Group("/admin")
 			admin.Use(middleware.AdminRequired())
 			{
+				// 站点配置更新（handler 内校验 ADMIN 角色）
+				admin.PATCH("/site-config", siteConfigHandler.UpdateSiteConfig)
+
 				// 用户管理
 				admin.GET("/stats", adminHandler.GetStats)
 				admin.GET("/users", adminHandler.GetUsers)
 				admin.PATCH("/users/:uid/role", adminHandler.UpdateUserRole)
 				admin.PATCH("/users/:uid/slug", adminHandler.UpdateUserSlug)
+				admin.PATCH("/users/:uid/directory", adminHandler.UpdateUserDirectoryVisibility)
 				admin.DELETE("/users/:uid", adminHandler.DeleteUser)
-				
+
+				// 平台精选作品管理
+				admin.GET("/works", adminHandler.GetPlatformWorks)
+				admin.POST("/works", adminHandler.CreatePlatformWork)
+				admin.DELETE("/works/:id", adminHandler.DeletePlatformWork)
+
+				// 平台主题预设管理
+				admin.GET("/theme-presets", themePresetHandler.GetAllThemePresets)
+				admin.POST("/theme-presets", themePresetHandler.CreateThemePreset)
+				admin.PUT("/theme-presets/:id", themePresetHandler.UpdateThemePreset)
+				admin.DELETE("/theme-presets/:id", themePresetHandler.DeleteThemePreset)
+
 				// 黑名单管理
 				admin.POST("/blacklist", adminHandler.AddToBlacklist)
 				admin.GET("/blacklist", adminHandler.GetBlacklist)
@@ -358,7 +383,7 @@ func main() {
 				admin.PATCH("/artist-applications/:uid", adminHandler.ReviewArtistApplication)
 			}
 		}
-		
+
 		// WebSocket 连接端点（通过 Query 参数传递 Token）
 		apiV1.GET("/ws", func(c *gin.Context) {
 			token := c.Query("token")

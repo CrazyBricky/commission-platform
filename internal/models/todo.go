@@ -36,7 +36,7 @@ type ArtStyle struct {
 	Name      string         `gorm:"size:64;not null;comment:画风名称" json:"name"`
 	Days      float64        `gorm:"default:1;comment:预计耗时（天）" json:"days"`
 	Price     string         `gorm:"size:64;comment:价格说明" json:"price"` // 🔥 新增：价格说明
-	Note      string         `gorm:"size:256;comment:备注说明" json:"note"`   // 🔥 新增：备注
+	Note      string         `gorm:"size:256;comment:备注说明" json:"note"` // 🔥 新增：备注
 	Color     string         `gorm:"size:7;default:#6B8E6B;comment:显示颜色" json:"color"`
 	SortOrder int            `gorm:"default:0;comment:排序" json:"sort_order"`
 	IsActive  bool           `gorm:"default:true;comment:是否启用" json:"is_active"`
@@ -90,7 +90,7 @@ func (Commission) TableName() string {
 // CommissionDetail 排单详情（含画风信息）
 type CommissionDetail struct {
 	Commission
-	StyleName string  `json:"style_name"`
-	StyleDays float64 `json:"style_days"`
-	StyleColor string `json:"style_color"`
+	StyleName  string  `json:"style_name"`
+	StyleDays  float64 `json:"style_days"`
+	StyleColor string  `json:"style_color"`
 }

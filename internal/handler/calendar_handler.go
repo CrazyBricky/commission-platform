@@ -23,13 +23,13 @@ func NewCalendarHandler(db *gorm.DB) *CalendarHandler {
 
 // CalendarEventResponse 日历事件响应结构
 type CalendarEventResponse struct {
-	ID        uint64  `json:"id"`
-	Title     string  `json:"title"`
-	Content   string  `json:"content,omitempty"`
-	StartTime string  `json:"start_time"`
-	Type      int     `json:"type"`
-	Color     string  `json:"color"`
-	IsAllDay  bool    `json:"is_all_day"`
+	ID        uint64 `json:"id"`
+	Title     string `json:"title"`
+	Content   string `json:"content,omitempty"`
+	StartTime string `json:"start_time"`
+	Type      int    `json:"type"`
+	Color     string `json:"color"`
+	IsAllDay  bool   `json:"is_all_day"`
 }
 
 // GetCalendarEvents 获取某月的日历事件

@@ -49,6 +49,25 @@ func (s *AdminService) UpdateUserRole(uid int64, req *UpdateUserRoleRequest, ope
 	return nil
 }
 
+// UpdateUserDirectoryVisibility 更新用户名录可见性
+func (s *AdminService) UpdateUserDirectoryVisibility(uid int64, req *UpdateUserDirectoryRequest) error {
+	// 查询用户
+	var user models.User
+	if err := s.db.Where("uid = ?", uid).First(&user).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return fmt.Errorf("用户不存在")
+		}
+		return fmt.Errorf("查询用户失败: %w", err)
+	}
+
+	// 更新名录可见性
+	if err := s.db.Model(&user).Update("directory_visible", *req.DirectoryVisible).Error; err != nil {
+		return fmt.Errorf("更新名录可见性失败: %w", err)
+	}
+
+	return nil
+}
+
 // DeleteUser 软删除用户
 func (s *AdminService) DeleteUser(uid int64, operatorID int64) error {
 	// 查询用户
@@ -116,8 +135,8 @@ func (s *AdminService) UpdateUserSlug(uid int64, slug string) (*models.User, err
 	return &user, nil
 }
 
-// GetUsers 获取用户列表（分页 + 搜索，供 AdminDashboard 使用）
-func (s *AdminService) GetUsers(page, pageSize int, keyword string) (*AdminUserListResponse, error) {
+// GetUsers 获取用户列表（分页 + 搜索 + 角色筛选，供 AdminDashboard 使用）
+func (s *AdminService) GetUsers(page, pageSize int, keyword, role string) (*AdminUserListResponse, error) {
 	if page <= 0 {
 		page = 1
 	}
@@ -126,6 +145,11 @@ func (s *AdminService) GetUsers(page, pageSize int, keyword string) (*AdminUserL
 	}
 
 	query := s.db.Model(&models.User{})
+
+	// 角色筛选（如 ?role=ARTIST）
+	if role != "" {
+		query = query.Where("role = ?", role)
+	}
 
 	// 关键字搜索：昵称 / slug / 邮箱 模糊匹配，纯数字时额外匹配 UID
 	if keyword != "" {
@@ -158,16 +182,17 @@ func (s *AdminService) GetUsers(page, pageSize int, keyword string) (*AdminUserL
 			email = *user.Email
 		}
 		items = append(items, AdminUserItem{
-			UID:            user.UID,
-			Slug:           user.Slug,
-			Role:           string(user.Role),
-			Nickname:       user.Nickname,
-			AvatarURL:      user.AvatarURL,
-			Email:          email,
-			ArtistVerified: user.ArtistVerified,
-			ArtistStatus:   string(user.ArtistStatus),
-			IsActive:       user.IsActive,
-			CreatedAt:      user.CreatedAt.Format(time.RFC3339),
+			UID:              user.UID,
+			Slug:             user.Slug,
+			Role:             string(user.Role),
+			Nickname:         user.Nickname,
+			AvatarURL:        user.AvatarURL,
+			Email:            email,
+			ArtistVerified:   user.ArtistVerified,
+			ArtistStatus:     string(user.ArtistStatus),
+			DirectoryVisible: user.DirectoryVisible,
+			IsActive:         user.IsActive,
+			CreatedAt:        user.CreatedAt.Format(time.RFC3339),
 		})
 	}
 

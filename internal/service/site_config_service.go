@@ -1,6 +1,7 @@
 package service
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/url"
@@ -63,14 +64,14 @@ func (s *SiteConfigService) UpdateSiteConfig(req *dto.UpdateSiteConfigRequest) (
 		updates["site_description"] = strings.TrimSpace(*req.SiteDescription)
 	}
 	if req.SiteLogoURL != nil {
-		logoURL, err := normalizePublicAssetURL(*req.SiteLogoURL)
+		logoURL, err := NormalizePublicAssetURL(*req.SiteLogoURL)
 		if err != nil {
 			return nil, fmt.Errorf("%w: Logo 地址仅支持 HTTP 或 HTTPS", ErrInvalidSiteConfig)
 		}
 		updates["site_logo_url"] = logoURL
 	}
 	if req.SiteFaviconURL != nil {
-		faviconURL, err := normalizePublicAssetURL(*req.SiteFaviconURL)
+		faviconURL, err := NormalizePublicAssetURL(*req.SiteFaviconURL)
 		if err != nil {
 			return nil, fmt.Errorf("%w: Favicon 地址仅支持 HTTP 或 HTTPS", ErrInvalidSiteConfig)
 		}
@@ -87,6 +88,14 @@ func (s *SiteConfigService) UpdateSiteConfig(req *dto.UpdateSiteConfigRequest) (
 	}
 	if req.HomepageConfig != nil {
 		updates["homepage_config"] = *req.HomepageConfig
+	}
+	if req.ExtraConfig != nil {
+		// 序列化为 JSON 字符串写入，避免 map 类型的 Updates 绕过 serializer:json
+		raw, err := json.Marshal(req.ExtraConfig)
+		if err != nil {
+			return nil, fmt.Errorf("%w: extra_config 序列化失败", ErrInvalidSiteConfig)
+		}
+		updates["extra_config"] = string(raw)
 	}
 
 	// 如果没有要更新的字段
@@ -111,7 +120,8 @@ func (s *SiteConfigService) UpdateSiteConfig(req *dto.UpdateSiteConfigRequest) (
 	}, nil
 }
 
-func normalizePublicAssetURL(value string) (string, error) {
+// NormalizePublicAssetURL 校验并规范化公共资源地址（仅支持 HTTP/HTTPS，空值原样返回）
+func NormalizePublicAssetURL(value string) (string, error) {
 	value = strings.TrimSpace(value)
 	if value == "" {
 		return "", nil
@@ -131,10 +141,10 @@ func (s *SiteConfigService) GetSiteHome() (*dto.GetSiteHomeResponse, error) {
 		return nil, err
 	}
 
-	// 查询推荐画师（仅展示已认证且开放接单的画师，按注册时间倒序取6位）
+	// 查询推荐画师（仅展示已认证且开放接单且未被移出名录的画师，按注册时间倒序取6位）
 	var artists []models.User
-	s.db.Where("role = ? AND artist_verified = ? AND commission_open = ?",
-		models.UserRoleArtist, true, true).
+	s.db.Where("role = ? AND artist_verified = ? AND commission_open = ? AND directory_visible = ?",
+		models.UserRoleArtist, true, true, true).
 		Order("created_at DESC").
 		Limit(6).
 		Find(&artists)
@@ -163,6 +173,25 @@ func (s *SiteConfigService) GetSiteHome() (*dto.GetSiteHomeResponse, error) {
 	publicHomepage := config.HomepageConfig
 	publicHomepage.CustomSections = nil
 
+	// 平台页面内容（动态/关于/联系）：从 extra_config 提取，缺省的键不出现在响应中
+	platformPages := make(map[string]interface{})
+	for _, key := range []string{"platform_blog", "platform_about", "platform_contact"} {
+		if value, ok := config.ExtraConfig[key]; ok {
+			platformPages[key] = value
+		}
+	}
+	if len(platformPages) == 0 {
+		platformPages = nil
+	}
+
+	// 平台主题：从 extra_config.platform_theme 提取，缺省时省略
+	var platformTheme map[string]interface{}
+	if value, ok := config.ExtraConfig["platform_theme"]; ok {
+		if themeMap, ok := value.(map[string]interface{}); ok {
+			platformTheme = themeMap
+		}
+	}
+
 	return &dto.GetSiteHomeResponse{
 		SiteName:        config.SiteName,
 		SiteDescription: config.SiteDescription,
@@ -173,6 +202,8 @@ func (s *SiteConfigService) GetSiteHome() (*dto.GetSiteHomeResponse, error) {
 		Theme:           publicTheme,
 		Homepage:        publicHomepage,
 		FeaturedArtists: artistCards,
+		PlatformPages:   platformPages,
+		PlatformTheme:   platformTheme,
 	}, nil
 }
 

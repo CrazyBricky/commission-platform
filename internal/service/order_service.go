@@ -37,6 +37,11 @@ func (s *OrderService) SubmitCommission(req *dto.SubmitCommissionRequest, client
 		return nil, err
 	}
 
+	// 1.1 画师不能向自己发起委托
+	if req.ArtistID == clientID {
+		return nil, fmt.Errorf("不能向自己发起委托")
+	}
+
 	// 2. 防刷单风控：检查该 ClientID 对该 ArtistID 是否有进行中的订单
 	// 进行中订单定义：status 既不是 COMPLETED 也不是 CANCELLED
 	var existingOrderCount int64

@@ -12,9 +12,9 @@ type Moment struct {
 	ArtistID int64  `gorm:"not null;index:idx_artist_moment" json:"artist_id"` // 画师UID
 
 	// 动态内容
-	Title   string `gorm:"size:200" json:"title"`   // 标题
-	Content string `gorm:"type:text" json:"content"` // 文字内容
-	Category string `gorm:"size:50" json:"category"` // 分类
+	Title    string `gorm:"size:200" json:"title"`    // 标题
+	Content  string `gorm:"type:text" json:"content"` // 文字内容
+	Category string `gorm:"size:50" json:"category"`  // 分类
 
 	// 图片（JSON数组存储）
 	Images string `gorm:"type:json" json:"images"` // 图片URL数组

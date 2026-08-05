@@ -70,6 +70,43 @@ func (h *AdminHandler) UpdateUserRole(c *gin.Context) {
 	})
 }
 
+// UpdateUserDirectoryVisibility 更新用户名录可见性
+// PATCH /api/v1/admin/users/:uid/directory
+func (h *AdminHandler) UpdateUserDirectoryVisibility(c *gin.Context) {
+	// 获取目标用户UID
+	uidStr := c.Param("uid")
+	uid, err := strconv.ParseInt(uidStr, 10, 64)
+	if err != nil {
+		response.BadRequest(c, "UID格式错误")
+		return
+	}
+
+	// 绑定请求体
+	var req UpdateUserDirectoryRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		response.BadRequest(c, "请求参数错误: "+err.Error())
+		return
+	}
+
+	// 调用Service层
+	if err := h.adminService.UpdateUserDirectoryVisibility(uid, &req); err != nil {
+		log.Printf("[UpdateUserDirectoryVisibility] 错误: %v", err)
+
+		errMsg := err.Error()
+		switch {
+		case errMsg == "用户不存在":
+			response.NotFound(c, errMsg)
+		default:
+			response.InternalError(c, "更新名录可见性失败，请稍后重试")
+		}
+		return
+	}
+
+	response.SuccessWithMessage(c, "名录可见性更新成功", &UpdateUserDirectoryResponse{
+		Message: "名录可见性更新成功",
+	})
+}
+
 // DeleteUser 软删除用户
 // DELETE /api/v1/admin/users/:uid
 func (h *AdminHandler) DeleteUser(c *gin.Context) {
@@ -109,16 +146,17 @@ func (h *AdminHandler) DeleteUser(c *gin.Context) {
 	})
 }
 
-// GetUsers 获取用户列表（分页 + 搜索）
-// GET /api/v1/admin/users?page=1&page_size=20&keyword=xxx
+// GetUsers 获取用户列表（分页 + 搜索 + 角色筛选）
+// GET /api/v1/admin/users?page=1&page_size=20&keyword=xxx&role=ARTIST
 func (h *AdminHandler) GetUsers(c *gin.Context) {
 	// 获取分页与搜索参数
 	page, _ := strconv.Atoi(c.DefaultQuery("page", "1"))
 	pageSize, _ := strconv.Atoi(c.DefaultQuery("page_size", "20"))
 	keyword := strings.TrimSpace(c.Query("keyword"))
+	role := strings.TrimSpace(c.Query("role"))
 
 	// 调用Service层
-	resp, err := h.adminService.GetUsers(page, pageSize, keyword)
+	resp, err := h.adminService.GetUsers(page, pageSize, keyword, role)
 	if err != nil {
 		log.Printf("[GetUsers] 错误: %v", err)
 		response.InternalError(c, "获取用户列表失败")

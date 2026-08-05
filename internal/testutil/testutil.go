@@ -65,6 +65,10 @@ func SetupTestDB(t *testing.T) *gorm.DB {
 		&models.ArtistContact{},
 		&models.Moment{},
 		&models.PageConfig{},
+		// 平台主题预设
+		&models.ThemePreset{},
+		// 平台精选作品
+		&models.PlatformWork{},
 	); err != nil {
 		t.Fatalf("failed to migrate test database: %v", err)
 	}

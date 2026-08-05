@@ -9,7 +9,7 @@ import (
 // Message 用户私信消息表
 type Message struct {
 	ID         uint64         `gorm:"primaryKey;autoIncrement" json:"id"`
-	SenderID   uint64         `gorm:"not null;index:idx_sender" json:"sender_id"`   // 发送者ID
+	SenderID   uint64         `gorm:"not null;index:idx_sender" json:"sender_id"`     // 发送者ID
 	ReceiverID uint64         `gorm:"not null;index:idx_receiver" json:"receiver_id"` // 接收者ID
 	Content    string         `gorm:"type:text;not null" json:"content"`              // 消息内容
 	IsRead     bool           `gorm:"default:false;index" json:"is_read"`             // 是否已读

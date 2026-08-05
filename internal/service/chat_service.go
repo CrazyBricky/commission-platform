@@ -46,8 +46,13 @@ func (s *ChatService) CreateOrGetThread(req *dto.CreateOrGetThreadRequest, userI
 			return nil, fmt.Errorf("无权访问该订单的聊天线程")
 		}
 
-		// 2. 查找或创建线程
+		// 2. 查找或创建线程。先按订单查；查不到再按参与双方查——
+		// (client_id, artist_id) 上有唯一索引，同一对用户只可能已有一个线程
+		//（例如先私信后下单），直接复用，避免插入冲突。
 		err = s.db.Where("order_id = ?", req.OrderID).First(&thread).Error
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			err = s.db.Where("client_id = ? AND artist_id = ?", order.ClientID, order.ArtistID).First(&thread).Error
+		}
 		if err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {
 				thread = models.ChatThread{
@@ -56,9 +61,11 @@ func (s *ChatService) CreateOrGetThread(req *dto.CreateOrGetThreadRequest, userI
 					ArtistID: order.ArtistID,
 				}
 				if err := s.db.Create(&thread).Error; err != nil {
-					// 并发请求可能已经为同一订单创建了线程，唯一索引冲突后回查即可。
+					// 并发或已有双方线程导致唯一索引冲突，按订单/双方回查即可。
 					if lookupErr := s.db.Where("order_id = ?", req.OrderID).First(&thread).Error; lookupErr != nil {
-						return nil, fmt.Errorf("创建聊天线程失败: %w", err)
+						if pairErr := s.db.Where("client_id = ? AND artist_id = ?", order.ClientID, order.ArtistID).First(&thread).Error; pairErr != nil {
+							return nil, fmt.Errorf("创建聊天线程失败: %w", err)
+						}
 					}
 				}
 			} else {
@@ -83,8 +90,12 @@ func (s *ChatService) CreateOrGetThread(req *dto.CreateOrGetThreadRequest, userI
 			return nil, fmt.Errorf("对方不是画师")
 		}
 
-		// 查找或创建线程
-		err = s.db.Where("client_id = ? AND artist_id = ? AND order_id = 0", userID, req.ArtistID).First(&thread).Error
+		// 查找或创建线程：双向查找，同一对用户无论谁先发起都复用同一线程，
+		// 避免对方先发起时（client_id/artist_id 对调）查出空而创建出分裂的第二条线程。
+		err = s.db.Where(
+			"order_id = 0 AND ((client_id = ? AND artist_id = ?) OR (client_id = ? AND artist_id = ?))",
+			userID, req.ArtistID, req.ArtistID, userID,
+		).First(&thread).Error
 		if err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {
 				thread = models.ChatThread{
@@ -93,7 +104,13 @@ func (s *ChatService) CreateOrGetThread(req *dto.CreateOrGetThreadRequest, userI
 					ArtistID: req.ArtistID,
 				}
 				if err := s.db.Create(&thread).Error; err != nil {
-					return nil, fmt.Errorf("创建聊天线程失败: %w", err)
+					// 并发创建导致唯一索引冲突，回查双向线程即可复用。
+					if lookupErr := s.db.Where(
+						"order_id = 0 AND ((client_id = ? AND artist_id = ?) OR (client_id = ? AND artist_id = ?))",
+						userID, req.ArtistID, req.ArtistID, userID,
+					).First(&thread).Error; lookupErr != nil {
+						return nil, fmt.Errorf("创建聊天线程失败: %w", err)
+					}
 				}
 			} else {
 				return nil, fmt.Errorf("查询聊天线程失败: %w", err)

@@ -73,6 +73,13 @@ func (cm *CronManager) InitCronJobs() error {
 	}
 	log.Println("✅ 定时任务已注册: 过期可预约日期清理 (每天 03:00:00)")
 
+	// ==================== 任务 E：清理过期日历排单事件（每天凌晨 3:30）====================
+	_, err = cm.cron.AddFunc("0 30 3 * * *", cm.cleanExpiredCalendarEvents)
+	if err != nil {
+		return fmt.Errorf("注册过期日历事件清理任务失败: %w", err)
+	}
+	log.Println("✅ 定时任务已注册: 过期日历排单事件清理 (每天 03:30:00)")
+
 	// 启动定时任务
 	cm.cron.Start()
 	log.Println("🚀 Cron 引擎已启动")
@@ -160,6 +167,33 @@ func (cm *CronManager) cleanExpiredScheduleSlots() {
 	}
 
 	log.Printf("✅ 排期清理完成，共清理 %d 条过期排期", result.RowsAffected)
+}
+
+// cleanExpiredCalendarEvents 任务 E：清理过期日历排单事件
+// 每天凌晨 3:30 执行，将 event_date < 今天的日历事件软删除（TodoList 排单与空间排单日历同源，均不再展示）
+func (cm *CronManager) cleanExpiredCalendarEvents() {
+	const lockKey = "cron:lock:clean_expired_calendar_events"
+	const lockExpiry = 5 * time.Minute // 锁有效期 5 分钟
+
+	// 1. 获取分布式锁
+	acquired, unlock := cm.acquireLock(lockKey, lockExpiry)
+	if !acquired {
+		log.Println("⏭️ 过期日历事件清理任务：未获取到锁，跳过本次执行")
+		return
+	}
+	defer unlock()
+
+	log.Println("🧹 开始执行过期日历事件清理任务...")
+
+	// 2. 软删除过期事件（gorm.DeletedAt 标记，查询时自动过滤）
+	today := time.Now().Format("2006-01-02")
+	result := cm.db.Where("event_date < ?", today).Delete(&models.CalendarEvent{})
+	if result.Error != nil {
+		log.Printf("❌ 过期日历事件清理任务失败: %v", result.Error)
+		return
+	}
+
+	log.Printf("✅ 过期日历事件清理完成，共清理 %d 条", result.RowsAffected)
 }
 
 // remindOverdueOrders 任务 B：超时订单提醒

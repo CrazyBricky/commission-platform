@@ -18,18 +18,18 @@ type SocialPlatform struct {
 type ArtistContact struct {
 	ID       uint64 `gorm:"primaryKey;autoIncrement" json:"id"`
 	ArtistID int64  `gorm:"not null;uniqueIndex:idx_artist_contact" json:"artist_id"` // 画师UID（一对一）
-	
+
 	// 联系方式字段
 	QQ     string `gorm:"size:20" json:"qq"`     // QQ号
 	Wechat string `gorm:"size:50" json:"wechat"` // 微信号
 	Email  string `gorm:"size:100" json:"email"` // 邮箱
-	
+
 	// 社交平台（JSON数组存储，最多10个）
 	Socials string `gorm:"type:json" json:"socials"`
-	
+
 	// FAQ（JSON数组存储）
 	FAQ string `gorm:"type:json" json:"faq"`
-	
+
 	CreatedAt time.Time      `json:"created_at"`
 	UpdatedAt time.Time      `json:"updated_at"`
 	DeletedAt gorm.DeletedAt `gorm:"index" json:"-"`

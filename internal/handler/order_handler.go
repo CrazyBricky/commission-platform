@@ -33,8 +33,8 @@ func (h *OrderHandler) SubmitCommission(c *gin.Context) {
 		return
 	}
 	role, exists := middleware.GetUserRole(c)
-	if !exists || models.UserRole(role) != models.UserRoleClient {
-		response.Error(c, http.StatusForbidden, 403, "只有委托方账号可以提交委托")
+	if !exists || (models.UserRole(role) != models.UserRoleClient && models.UserRole(role) != models.UserRoleArtist) {
+		response.Error(c, http.StatusForbidden, 403, "只有委托方或画师账号可以提交委托")
 		return
 	}
 

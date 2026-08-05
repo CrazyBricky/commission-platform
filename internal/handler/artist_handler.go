@@ -3,6 +3,7 @@ package handler
 import (
 	"net/http"
 	"strconv"
+	"strings"
 
 	"github.com/crizybrick/commission-platform/internal/models"
 	"github.com/gin-gonic/gin"
@@ -22,16 +23,16 @@ func NewArtistHandler(db *gorm.DB) *ArtistHandler {
 // toArtistCard 将用户模型转换为公开的画师卡片（不含任何隐私字段）
 func toArtistCard(user *models.User) gin.H {
 	return gin.H{
-		"uid":              user.UID,
-		"slug":             user.Slug,
-		"nickname":         user.Nickname,
-		"avatar_url":       user.AvatarURL,
-		"bio":              user.Bio,
-		"artist_tags":      user.ArtistTags,
-		"price_range_min":  user.PriceRangeMin,
-		"price_range_max":  user.PriceRangeMax,
-		"commission_open":  user.CommissionOpen,
-		"artist_verified":  user.ArtistVerified,
+		"uid":             user.UID,
+		"slug":            user.Slug,
+		"nickname":        user.Nickname,
+		"avatar_url":      user.AvatarURL,
+		"bio":             user.Bio,
+		"artist_tags":     user.ArtistTags,
+		"price_range_min": user.PriceRangeMin,
+		"price_range_max": user.PriceRangeMax,
+		"commission_open": user.CommissionOpen,
+		"artist_verified": user.ArtistVerified,
 	}
 }
 
@@ -49,9 +50,15 @@ func (h *ArtistHandler) GetArtists(c *gin.Context) {
 		pageSize = 20
 	}
 
-	// 认证画师或角色为 ARTIST 的启用用户
+	// 认证画师或角色为 ARTIST 的启用用户，且未被管理员移出名录
 	query := h.db.Model(&models.User{}).
-		Where("is_active = ? AND (artist_verified = ? OR role = ?)", true, true, models.UserRoleArtist)
+		Where("is_active = ? AND directory_visible = ? AND (artist_verified = ? OR role = ?)", true, true, true, models.UserRoleArtist)
+
+	// 关键词搜索：匹配昵称或画师标签
+	if keyword := strings.TrimSpace(c.Query("keyword")); keyword != "" {
+		like := "%" + keyword + "%"
+		query = query.Where("nickname LIKE ? OR artist_tags LIKE ?", like, like)
+	}
 
 	var total int64
 	if err := query.Count(&total).Error; err != nil {

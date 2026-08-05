@@ -35,6 +35,8 @@ func SetupTestRouter(db *gorm.DB) *gin.Engine {
 	siteConfigHandler := NewSiteConfigHandler(siteConfigService)
 	artistHandler := NewArtistHandler(db)
 	chatHandler := NewChatHandler(chatService)
+	galleryHandler := NewGalleryHandler(db)
+	themePresetHandler := NewThemePresetHandler(db)
 
 	// 管理员服务
 	adminService := admin.NewAdminService(db)
@@ -50,6 +52,10 @@ func SetupTestRouter(db *gorm.DB) *gin.Engine {
 		// 画师公开信息：名录 / 主页
 		apiV1.GET("/artists", artistHandler.GetArtists)
 		apiV1.GET("/artists/:uid", artistHandler.GetArtistDetail)
+
+		// 平台公开画廊与主题预设
+		apiV1.GET("/gallery", galleryHandler.GetGallery)
+		apiV1.GET("/theme-presets", themePresetHandler.GetThemePresets)
 
 		// 聊天附件下载（公开组注册，handler 内手工鉴权）
 		apiV1.GET("/chat/files/:id", chatHandler.DownloadChatFile)
@@ -93,10 +99,22 @@ func SetupTestRouter(db *gorm.DB) *gin.Engine {
 				adminGroup.GET("/site-config", siteConfigHandler.GetFullSiteConfig)
 				adminGroup.PATCH("/site-config", siteConfigHandler.UpdateSiteConfig)
 				adminGroup.PATCH("/users/:uid/role", adminHandler.UpdateUserRole)
+				adminGroup.PATCH("/users/:uid/directory", adminHandler.UpdateUserDirectoryVisibility)
 				adminGroup.DELETE("/users/:uid", adminHandler.DeleteUser)
 				adminGroup.POST("/blacklist", adminHandler.AddToBlacklist)
 				adminGroup.GET("/blacklist", adminHandler.GetBlacklist)
 				adminGroup.DELETE("/blacklist/:id", adminHandler.RemoveFromBlacklist)
+
+				// 平台精选作品管理
+				adminGroup.GET("/works", adminHandler.GetPlatformWorks)
+				adminGroup.POST("/works", adminHandler.CreatePlatformWork)
+				adminGroup.DELETE("/works/:id", adminHandler.DeletePlatformWork)
+
+				// 平台主题预设管理
+				adminGroup.GET("/theme-presets", themePresetHandler.GetAllThemePresets)
+				adminGroup.POST("/theme-presets", themePresetHandler.CreateThemePreset)
+				adminGroup.PUT("/theme-presets/:id", themePresetHandler.UpdateThemePreset)
+				adminGroup.DELETE("/theme-presets/:id", themePresetHandler.DeleteThemePreset)
 
 				// 画师入驻申请管理
 				adminGroup.GET("/artist-applications", adminHandler.GetArtistApplications)

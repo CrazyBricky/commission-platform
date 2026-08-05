@@ -26,6 +26,9 @@ type UpdateSiteConfigRequest struct {
 
 	// 首页配置（JSON）
 	HomepageConfig *models.HomepageConfigJSON `json:"homepage_config,omitempty"`
+
+	// 其他扩展配置（JSON，如平台页面内容 platform_blog/platform_about/platform_contact）
+	ExtraConfig map[string]interface{} `json:"extra_config,omitempty"`
 }
 
 // UpdateSiteConfigResponse 更新站点配置响应
@@ -54,6 +57,12 @@ type GetSiteHomeResponse struct {
 
 	// 推荐画师列表（可选，前6位）
 	FeaturedArtists []ArtistCard `json:"featured_artists,omitempty"`
+
+	// 平台页面内容（动态/关于/联系，来自 extra_config，缺省时省略对应键）
+	PlatformPages map[string]interface{} `json:"platform_pages,omitempty"`
+
+	// 平台主题（来自 extra_config.platform_theme，缺省时省略）
+	PlatformTheme map[string]interface{} `json:"platform_theme,omitempty"`
 }
 
 // ArtistCard 画师卡片信息

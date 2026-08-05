@@ -91,7 +91,7 @@ type User struct {
 	PasswordHash string  `gorm:"type:varchar(255);comment:密码哈希（bcrypt）" json:"-"` // 永远不返回密码
 	Email        *string `gorm:"type:varchar(100);uniqueIndex;comment:邮箱地址" json:"email,omitempty"`
 	Phone        *string `gorm:"type:varchar(20);index;comment:手机号" json:"phone,omitempty"`
-	
+
 	// 第三方登录
 	QQOpenID *string `gorm:"type:varchar(100);uniqueIndex;comment:QQ登录OpenID" json:"qq_openid,omitempty"`
 
@@ -102,12 +102,14 @@ type User struct {
 	ContactInfo string `gorm:"type:text;comment:联系方式JSON（QQ/微信/邮箱等）" json:"contact_info,omitempty"`
 
 	// 画师专属字段（仅当 role=ARTIST 时有效）
-	ArtistVerified  bool   `gorm:"not null;default:false;index:idx_artist_verified;comment:画师认证状态" json:"artist_verified,omitempty"`
-	ArtistTags      string `gorm:"type:varchar(255);comment:画师标签（逗号分隔，如：日系,兽装,头像）" json:"artist_tags,omitempty"`
-	CommissionOpen  bool   `gorm:"not null;default:true;comment:是否开放约稿" json:"commission_open,omitempty"`
-	CommissionRules string `gorm:"type:text;comment:约稿须知/条款" json:"commission_rules,omitempty"`
-	PriceRangeMin   int64  `gorm:"comment:价格区间下限（分）" json:"price_range_min,omitempty"`
-	PriceRangeMax   int64  `gorm:"comment:价格区间上限（分）" json:"price_range_max,omitempty"`
+	ArtistVerified bool `gorm:"not null;default:false;index:idx_artist_verified;comment:画师认证状态" json:"artist_verified,omitempty"`
+	// DirectoryVisible 是否在平台画师名录/画廊中展示（管理员可控制）
+	DirectoryVisible bool   `gorm:"not null;default:true;comment:是否在画师名录中展示" json:"directory_visible"`
+	ArtistTags       string `gorm:"type:varchar(255);comment:画师标签（逗号分隔，如：日系,兽装,头像）" json:"artist_tags,omitempty"`
+	CommissionOpen   bool   `gorm:"not null;default:true;comment:是否开放约稿" json:"commission_open,omitempty"`
+	CommissionRules  string `gorm:"type:text;comment:约稿须知/条款" json:"commission_rules,omitempty"`
+	PriceRangeMin    int64  `gorm:"comment:价格区间下限（分）" json:"price_range_min,omitempty"`
+	PriceRangeMax    int64  `gorm:"comment:价格区间上限（分）" json:"price_range_max,omitempty"`
 
 	// 账户状态
 	IsActive    bool       `gorm:"not null;default:true;comment:账户是否激活" json:"is_active"`
@@ -189,41 +191,41 @@ type PageBackgroundConfig struct {
 type PageConfigJSON struct {
 	// 站点信息
 	Site PageSiteConfig `json:"site,omitempty"`
-	
+
 	// 主题配色
 	Theme PageThemeConfig `json:"theme,omitempty"`
-	
+
 	// 背景设置
 	Background PageBackgroundConfig `json:"background,omitempty"`
-	
+
 	// 首页轮播
 	Hero HeroConfig `json:"hero,omitempty"`
-	
+
 	// 作品展示
 	Gallery GalleryConfig `json:"gallery,omitempty"`
-	
+
 	// 主题配色（兼容旧字段）
-	PrimaryColor   string `json:"primary_color,omitempty"`   // 主题主色
+	PrimaryColor    string `json:"primary_color,omitempty"`    // 主题主色
 	BackgroundColor string `json:"background_color,omitempty"` // 背景色
-	TextColor      string `json:"text_color,omitempty"`       // 文字颜色
-	
+	TextColor       string `json:"text_color,omitempty"`       // 文字颜色
+
 	// 背景设置（兼容旧字段）
 	BackgroundImage string `json:"background_image,omitempty"` // 背景图片URL
 	BackgroundStyle string `json:"background_style,omitempty"` // 背景样式：cover/tile
-	
+
 	// 模块显隐控制
-	ShowGallery    bool `json:"show_gallery,omitempty"`    // 是否展示作品集
-	ShowCommission bool `json:"show_commission,omitempty"` // 是否展示约稿入口
+	ShowGallery    bool `json:"show_gallery,omitempty"`     // 是否展示作品集
+	ShowCommission bool `json:"show_commission,omitempty"`  // 是否展示约稿入口
 	ShowPriceTable bool `json:"show_price_table,omitempty"` // 是否展示价目表
-	ShowContact    bool `json:"show_contact,omitempty"`    // 是否展示联系方式
-	
+	ShowContact    bool `json:"show_contact,omitempty"`     // 是否展示联系方式
+
 	// 自定义内容
-	CustomCSS string `json:"custom_css,omitempty"` // 自定义CSS（高级用户）
+	CustomCSS    string `json:"custom_css,omitempty"`    // 自定义CSS（高级用户）
 	CustomHeader string `json:"custom_header,omitempty"` // 页面顶部自定义HTML
 	CustomFooter string `json:"custom_footer,omitempty"` // 页面底部自定义HTML
-	
+
 	// 布局设置
-	LayoutType string `json:"layout_type,omitempty"` // 布局类型：default/grid/masonry
+	LayoutType  string `json:"layout_type,omitempty"`  // 布局类型：default/grid/masonry
 	AvatarStyle string `json:"avatar_style,omitempty"` // 头像样式：circle/square/rounded
 }
 
@@ -420,7 +422,7 @@ func (PaymentRecord) TableName() string {
 //
 // 【当前状态】：当前无 handler 消费本模型，保留用于未来容量功能（防超卖）。
 // 仅数据库迁移（database.go）、种子数据与过期清理定时任务（cron.go）引用。
-// 
+//
 // 【防超卖设计】：
 // 1. 使用 (artist_id, slot_date) 唯一索引，确保同一天不会重复创建排期记录
 // 2. 使用 version 乐观锁或数据库行锁更新 booked_count
@@ -508,9 +510,9 @@ type ChatThread struct {
 	DeletedAt gorm.DeletedAt `gorm:"index;comment:软删除时间" json:"deleted_at,omitempty"`
 
 	// 关联订单（一个订单对应一个聊天线程，私信时可为0）
-	OrderID uint64          `gorm:"default:0;index:idx_thread_order;comment:关联订单ID" json:"order_id"`
+	OrderID uint64 `gorm:"default:0;index:idx_thread_order;comment:关联订单ID" json:"order_id"`
 	// 注意：移除了 GORM 外键约束，因为 order_id=0 的私信线程无法关联订单，避免 AutoMigrate 冲突
-	Order   CommissionOrder `gorm:"-" json:"order,omitempty"`
+	Order CommissionOrder `gorm:"-" json:"order,omitempty"`
 
 	// 参与双方（改为int64类型，对应User.UID）
 	ClientID int64 `gorm:"not null;uniqueIndex:idx_thread_participants;comment:客户UID" json:"client_id"`

@@ -3,6 +3,7 @@ package websocket
 import (
 	"encoding/json"
 	"log"
+	"net"
 	"net/http"
 	"net/url"
 	"strings"
@@ -253,5 +254,15 @@ func isSameOrigin(r *http.Request) bool {
 	if requestHost == "" {
 		requestHost = r.Host
 	}
-	return strings.EqualFold(originURL.Host, requestHost)
+	// 先按完整 Host 比对（生产环境同端口直接通过）
+	if strings.EqualFold(originURL.Host, requestHost) {
+		return true
+	}
+	// 开发环境前端经 dev proxy 跨端口访问（如 :3000 -> :8080），
+	// 主机名一致即可放行；连接本身仍要求有效 JWT。
+	hostname := requestHost
+	if h, _, err := net.SplitHostPort(requestHost); err == nil {
+		hostname = h
+	}
+	return strings.EqualFold(originURL.Hostname(), hostname)
 }
